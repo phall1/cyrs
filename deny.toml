@@ -1,7 +1,7 @@
 # cargo-deny configuration. Spec §17.16.
 #
 # Governs four supply-chain gates run on every PR (see .github/workflows/ci.yml
-# job `supply-chain`):
+# job `lint`):
 #   1. cargo deny check licenses  — only approved SPDX identifiers
 #   2. cargo deny check bans      — duplicate-version policy
 #   3. cargo deny check advisories — known vulnerabilities / yanked crates
@@ -21,11 +21,6 @@ all-features = true
 # ---------------------------------------------------------------------------
 [advisories]
 version = 2
-# Use the system git binary to fetch the advisory DB.  This avoids a
-# cargo-deny / libgit2 issue where running inside a git worktree can cause
-# the advisory DB clone to incorrectly inherit the worktree's index,
-# producing false advisory-parse failures on workspace files.
-git-fetch-with-cli = true
 # No advisories currently ignored.  RUSTSEC-2025-0020 (pyo3 0.22
 # `PyString::from_object` boundary bug) was retired by cy-169 when
 # `pyo3` was bumped to 0.28.x, past the 0.24.1 fix.

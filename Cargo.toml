@@ -41,9 +41,6 @@ rust-version = "1.94"
 license      = "Apache-2.0 OR MIT"
 authors      = ["Patrick Hall <phallsignup@gmail.com>"]
 repository   = "https://github.com/phall1/cyrs"
-homepage     = "https://github.com/phall1/cyrs"
-description  = "A standalone, domain-free Rust front-end for Cypher / GQL: lexer, recovering parser, lossless CST, typed AST, HIR, schema-aware semantic analysis, formatter, LSP, and agent API."
-readme       = "README.md"
 keywords     = ["cypher", "gql", "graph", "parser", "lsp"]
 categories   = ["database", "parser-implementations", "development-tools::debugging"]
 
@@ -57,7 +54,6 @@ categories   = ["database", "parser-implementations", "development-tools::debugg
 rowan     = "0.16"
 smol_str  = "0.3"
 text-size = "1.1"
-drop_bomb = "0.1"
 
 # general
 anyhow       = "1"
@@ -67,7 +63,6 @@ serde_json   = "1"
 indexmap     = { version = "2", features = ["serde"] }
 tracing      = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-once_cell    = "1"
 
 # diagnostics rendering
 codespan-reporting = "0.11"
@@ -82,7 +77,6 @@ clap = { version = "4", features = ["derive", "env"] }
 # dev / testing
 insta           = { version = "1", features = ["yaml", "json", "redactions"] }
 proptest        = "1"
-criterion       = { version = "0.5", features = ["html_reports"] }
 pretty_assertions = "1"
 expect-test    = "1.5"
 tempfile       = "3"
@@ -105,11 +99,9 @@ cyrs-plan          = { version = "0.1.0", path = "crates/cyrs-plan" }
 cyrs-fmt           = { version = "0.1.0", path = "crates/cyrs-fmt" }
 cyrs-db            = { version = "0.1.0", path = "crates/cyrs-db" }
 cyrs-lang-services = { version = "0.1.0", path = "crates/cyrs-lang-services" }
-cyrs-tck           = { version = "0.1.0", path = "crates/cyrs-tck" }
 # cyrs-testkit is dev-only (publish = false) — no version so `cargo
 # publish` strips it cleanly from published dev-dependencies.
 cyrs-testkit       = { path = "crates/cyrs-testkit" }
-cyrs-lang          = { version = "0.1.0", path = "crates/cyrs-lang" }
 
 # ---------------------------------------------------------------------------
 # Lints. Spec §17.13 forbids unsafe workspace-wide.

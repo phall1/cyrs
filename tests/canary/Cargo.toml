@@ -17,3 +17,6 @@ cyrs-diag = { path = "../../crates/cyrs-diag" }
 cyrs-db = { path = "../../crates/cyrs-db" }
 cyrs-lang-services = { path = "../../crates/cyrs-lang-services" }
 cyrs-schema = { path = "../../crates/cyrs-schema" }
+
+[lints]
+workspace = true
