@@ -10,22 +10,21 @@
 //!
 //! We do not run a browser harness in CI (Playwright would be a heavy
 //! new dependency for one assertion). Instead, this test exercises
-//! the same `cyrs-lsp` round-trip end-to-end **in-process** —
-//! `textDocument/didChange` → `publishDiagnostics` — over a 200-line
-//! corpus and asserts a p95 budget of 75 ms. The 25 ms headroom up
-//! to the demo's 100 ms public budget is reserved for:
+//! the same `cyrs-lsp` round-trip end-to-end **in-process**:
+//! `textDocument/didChange` → `publishDiagnostics`.
 //!
-//! * wasm-bindgen JSON marshalling on each direction (~3-5 ms each
-//!   for a typical message),
-//! * the `postMessage` Worker hop on each direction (~1-3 ms each in
-//!   modern browsers),
-//! * Monaco's marker-application paint cycle.
+//! What is asserted, and why it is not the p95 itself: a wall-clock p95
+//! on a shared machine measures its other tenants. Load can only ever
+//! *add* time to a round-trip, so the fast tail (p10) is the honest
+//! estimate of what the code costs, and a real regression moves it just
+//! as far as it moves the p95. Two checks:
 //!
-//! If this test fails, the demo page will *also* fail its 100 ms
-//! budget — fix the regression here before changing the public
-//! number. If only the demo regresses, suspect wasm-bindgen output
-//! size, worker bundle changes, or Monaco — none of which this test
-//! covers.
+//! * p10 over a 200-line file stays under [`P10_BUDGET`];
+//! * doubling the file at most triples p10 ([`MAX_GROWTH`]), which
+//!   catches super-linear reanalysis whatever the speed of the host.
+//!
+//! Percent-level drift is the job of the `bench` gate, which compares
+//! release builds of two revisions on one runner.
 
 use std::fmt::Write as _;
 use std::thread;
@@ -37,10 +36,11 @@ use serde_json::{Value, json};
 const RECV_TIMEOUT: Duration = Duration::from_secs(10);
 const ITERATIONS: usize = 60;
 const WARMUP_ITERATIONS: usize = 10;
-/// In-process budget — lower than the demo's 100 ms public number to
-/// leave headroom for wasm-bindgen + postMessage + Monaco. See module
-/// docs for the breakdown.
-const P95_BUDGET_MS: u128 = 75;
+/// Debug builds measure a p10 of 7-8 ms on Apple silicon, even at a load
+/// average of 80; the Intel macOS runner's median has reached 26 ms.
+const P10_BUDGET: Duration = Duration::from_millis(40);
+/// Linear reanalysis doubles when the file does; quadratic quadruples.
+const MAX_GROWTH: f64 = 3.0;
 
 struct Harness {
     client: Connection,
@@ -160,12 +160,12 @@ impl Drop for Harness {
     }
 }
 
-/// Build a 200-line Cypher corpus. Each line is a small, syntactically
-/// valid statement so the parser does real work but diagnostics stay
-/// stable across edits.
-fn corpus_200_lines() -> String {
-    let mut s = String::with_capacity(8192);
-    for i in 0..200 {
+/// Build a Cypher corpus. Each line is a small, syntactically valid
+/// statement so the parser does real work but diagnostics stay stable
+/// across edits.
+fn corpus(lines: usize) -> String {
+    let mut s = String::with_capacity(lines * 96);
+    for i in 0..lines {
         // `write!` on a `String` is infallible — discarding the
         // `fmt::Result` here is safe.
         let _ = writeln!(
@@ -176,15 +176,11 @@ fn corpus_200_lines() -> String {
     s
 }
 
-#[test]
-fn demo_round_trip_p95_under_budget() {
-    let uri = "inmemory:///demo.cyp";
-    let mut h = Harness::new();
-    h.initialize();
-
-    // Open the 200-line corpus and wait for the first publishDiagnostics
-    // so the server is warm before timing.
-    let mut text = corpus_200_lines();
+/// Time [`ITERATIONS`] single-character edits to a `lines`-line file,
+/// after a warm-up, and return the p10 round-trip.
+fn p10_round_trip(h: &Harness, lines: usize) -> Duration {
+    let uri = format!("inmemory:///demo-{lines}.cyp");
+    let mut text = corpus(lines);
     h.send_notification(
         "textDocument/didOpen",
         json!({
@@ -196,49 +192,54 @@ fn demo_round_trip_p95_under_budget() {
             }
         }),
     );
-    h.await_publish_diagnostics(uri);
+    h.await_publish_diagnostics(&uri);
 
-    // Drive ITERATIONS + WARMUP_ITERATIONS edits. Each iteration
-    // appends a single character to the corpus (a no-op identifier
-    // suffix on the last line) and times the round-trip.
-    let mut samples: Vec<u128> = Vec::with_capacity(ITERATIONS);
-    for i in 0..(ITERATIONS + WARMUP_ITERATIONS) {
+    let mut samples = Vec::with_capacity(ITERATIONS);
+    for i in 0..(WARMUP_ITERATIONS + ITERATIONS) {
+        // Extends an identifier on the last line: a no-op edit.
         text.push('x');
         let start = Instant::now();
-        // Iteration count is bounded by ITERATIONS + WARMUP_ITERATIONS;
-        // both are `usize` constants well under `i32::MAX`.
-        let version = i32::try_from(i).expect("iteration fits in i32") + 2;
         h.send_notification(
             "textDocument/didChange",
             json!({
-                "textDocument": { "uri": uri, "version": version },
+                "textDocument": { "uri": uri, "version": i + 2 },
                 "contentChanges": [{ "text": text }],
             }),
         );
-        h.await_publish_diagnostics(uri);
-        let elapsed_ms = start.elapsed().as_millis();
+        h.await_publish_diagnostics(&uri);
         if i >= WARMUP_ITERATIONS {
-            samples.push(elapsed_ms);
+            samples.push(start.elapsed());
         }
     }
 
     samples.sort_unstable();
-    let p95_index = (samples.len() * 95).div_ceil(100) - 1;
-    let p95_ms = samples[p95_index];
-    let median_ms = samples[samples.len() / 2];
-    let max_ms = *samples.last().unwrap();
-
+    let quantile = |percent: usize| samples[samples.len() * percent / 100];
     eprintln!(
-        "demo_round_trip latency over {ITERATIONS} iterations (200-line corpus): \
-         median={median_ms}ms p95={p95_ms}ms max={max_ms}ms (budget {P95_BUDGET_MS}ms)"
+        "{lines} lines: p10={:?} p50={:?} p95={:?}",
+        quantile(10),
+        quantile(50),
+        quantile(95),
+    );
+    quantile(10)
+}
+
+#[test]
+fn demo_round_trip_under_budget() {
+    let mut h = Harness::new();
+    h.initialize();
+
+    let p10 = p10_round_trip(&h, 200);
+    assert!(
+        p10 <= P10_BUDGET,
+        "demo round-trip regressed: p10 {p10:?} exceeds the in-process budget {P10_BUDGET:?}. \
+         The demo page's public budget is 100 ms p95, less wasm-bindgen, postMessage and Monaco."
     );
 
+    let growth = p10_round_trip(&h, 400).as_secs_f64() / p10.as_secs_f64();
     assert!(
-        p95_ms <= P95_BUDGET_MS,
-        "demo round-trip p95 regressed: {p95_ms} ms exceeds in-process budget {P95_BUDGET_MS} ms. \
-         The demo page's 100 ms public budget reserves 25 ms headroom for wasm-bindgen + \
-         postMessage + Monaco; if this test fails the demo will too. \
-         Re-run with `cargo test -p cyrs-lsp --test demo_latency -- --nocapture` to see all samples."
+        growth <= MAX_GROWTH,
+        "reanalysis is super-linear: doubling the file multiplied p10 by {growth:.1} \
+         (limit {MAX_GROWTH})."
     );
 
     h.shutdown();
