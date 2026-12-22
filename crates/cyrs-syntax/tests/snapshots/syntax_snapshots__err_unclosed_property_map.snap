@@ -1,6 +1,5 @@
 ---
 source: crates/cyrs-syntax/tests/syntax_snapshots.rs
-assertion_line: 386
 expression: "format_with_errors(\"MATCH (n {x: 1 RETURN n\")"
 ---
 SOURCE_FILE@0..23
@@ -33,4 +32,3 @@ SOURCE_FILE@0..23
               IDENT@22..23 "n"
 ---errors---
 @15: expected '}' to close property map
-@15: expected ')' to close node pattern

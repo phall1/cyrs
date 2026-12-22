@@ -1,483 +1,352 @@
-//! `SyntaxKind` — the canonical grammar reference (spec 0001 §4.4).
+//! `SyntaxKind`: every token and node kind in the CST.
 //!
-//! Every grammar production and every token class has an entry here. The
-//! enum is `repr(u16)` so it round-trips through `rowan::SyntaxKind`. New
-//! kinds are appended at the end of their section; existing numeric values
-//! are never reused, matching the diagnostic code policy (spec §10.2).
+//! Raw values are pinned. Partitions: trivia 0-15, names and literals 16-47,
+//! punctuation 48-127, keywords 128-319, nodes 320-767, sentinels 768+.
 //!
-//! The enum is partitioned into three zones:
-//!
-//! - Tokens (trivia, keywords, literals, punctuation, error markers).
-//! - Nodes (clauses, patterns, expressions, etc.).
-//! - Composite-only meta kinds (EOF, ROOT).
-//!
-//! The [`SyntaxKind::is_trivia`], [`SyntaxKind::is_keyword`],
-//! [`SyntaxKind::is_punct`], [`SyntaxKind::is_literal`], and
-//! [`SyntaxKind::is_node`] predicates are the primary consumers' lens on
-//! these partitions.
+//! The enum and its decoder come from one list, so they cannot drift. The
+//! keyword table below is the only place a keyword's spelling appears.
 
 #![allow(non_camel_case_types)]
-// Every variant of `SyntaxKind` is a grammar-production name whose
-// semantics live in spec §4.4 (tokens) and the `cypher.ungrammar` source
-// (nodes).  Per-variant doc strings would duplicate those sources and
-// add boilerplate without informational value; exempt the whole file
-// from `missing_docs` rather than paper them all over.
 #![allow(missing_docs)]
 
-/// Every syntactic category in Cypher: tokens, nodes, and meta.
-///
-/// `repr(u16)` so it can be used directly as a rowan kind.
-///
-/// Marked `#[non_exhaustive]` per spec §4.4: consumers must use a
-/// wildcard arm when matching, so the grammar can grow without
-/// breaking every downstream match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(u16)]
-#[non_exhaustive]
-pub enum SyntaxKind {
-    // =====================================================================
-    // Trivia (0..16)
-    // =====================================================================
+macro_rules! syntax_kinds {
+    ($($name:ident = $raw:literal,)*) => {
+        /// Token and node kinds. See the module docs for the partitions.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(u16)]
+        #[non_exhaustive]
+        pub enum SyntaxKind { $($name = $raw,)* }
+
+        impl SyntaxKind {
+            /// Decode a raw kind; `None` for values that are not assigned.
+            #[must_use]
+            pub const fn from_u16(raw: u16) -> Option<Self> {
+                Some(match raw {
+                    $($raw => Self::$name,)*
+                    _ => return None,
+                })
+            }
+
+            #[cfg(test)]
+            const ALL: &'static [Self] = &[$(Self::$name,)*];
+        }
+    };
+}
+
+syntax_kinds! {
+    // Trivia
     WHITESPACE = 0,
-    LINE_COMMENT,
-    BLOCK_COMMENT,
+    LINE_COMMENT = 1,
+    BLOCK_COMMENT = 2,
 
-    // =====================================================================
-    // Identifiers & literals (16..48)
-    // =====================================================================
+    // Names and literals
     IDENT = 16,
-    QUOTED_IDENT,
-    INT_LITERAL,
-    FLOAT_LITERAL,
-    STRING_LITERAL,
-    PARAM,
-    BOOL_LITERAL,
-    NULL_LITERAL,
+    QUOTED_IDENT = 17,
+    INT_LITERAL = 18,
+    FLOAT_LITERAL = 19,
+    STRING_LITERAL = 20,
+    PARAM = 21,
+    BOOL_LITERAL = 22,
+    NULL_LITERAL = 23,
+    SUBST_PARAM = 24,
+    BYTE_STRING_LITERAL = 25,
 
-    // =====================================================================
-    // Punctuation (48..128)
-    // =====================================================================
+    // Punctuation
     L_PAREN = 48,
-    R_PAREN,
-    L_BRACK,
-    R_BRACK,
-    L_BRACE,
-    R_BRACE,
-    COMMA,
-    SEMI,
-    COLON,
-    DOUBLE_COLON,
-    DOT,
-    DOT_DOT,
-    PIPE,
-    STAR,
-    PLUS,
-    MINUS,
-    SLASH,
-    PERCENT,
-    CARET,
-    EQ,
-    NEQ,
-    BANG_EQ,
-    LT,
-    LE,
-    GT,
-    GE,
-    ARROW_R,
-    ARROW_L,
-    REGEX_EQ,
-    DOLLAR,
-    BANG,
-    AMP,
+    R_PAREN = 49,
+    L_BRACK = 50,
+    R_BRACK = 51,
+    L_BRACE = 52,
+    R_BRACE = 53,
+    COMMA = 54,
+    SEMI = 55,
+    COLON = 56,
+    DOUBLE_COLON = 57,
+    DOT = 58,
+    DOT_DOT = 59,
+    PIPE = 60,
+    STAR = 61,
+    PLUS = 62,
+    MINUS = 63,
+    SLASH = 64,
+    PERCENT = 65,
+    CARET = 66,
+    EQ = 67,
+    NEQ = 68,
+    BANG_EQ = 69,
+    LT = 70,
+    LE = 71,
+    GT = 72,
+    GE = 73,
+    ARROW_R = 74,
+    ARROW_L = 75,
+    REGEX_EQ = 76,
+    DOLLAR = 77,
+    BANG = 78,
+    AMP = 79,
+    TILDE = 80,
+    QUESTION = 81,
+    CONCAT = 82,
+    MULTISET_ALT = 83,
+    FAT_ARROW = 84,
 
-    // =====================================================================
-    // Keywords (128..320). `_KW` suffix to disambiguate from AST nodes.
-    // =====================================================================
+    // Keywords
     MATCH_KW = 128,
-    OPTIONAL_KW,
-    WHERE_KW,
-    WITH_KW,
-    RETURN_KW,
-    CREATE_KW,
-    MERGE_KW,
-    DELETE_KW,
-    DETACH_KW,
-    SET_KW,
-    REMOVE_KW,
-    UNWIND_KW,
-    CALL_KW,
-    YIELD_KW,
-    ON_KW,
-    AS_KW,
-    AND_KW,
-    OR_KW,
-    XOR_KW,
-    NOT_KW,
-    IN_KW,
-    IS_KW,
-    NULL_KW,
-    TRUE_KW,
-    FALSE_KW,
-    CASE_KW,
-    WHEN_KW,
-    THEN_KW,
-    ELSE_KW,
-    END_KW,
-    ORDER_KW,
-    BY_KW,
-    ASC_KW,
-    ASCENDING_KW,
-    DESC_KW,
-    DESCENDING_KW,
-    SKIP_KW,
-    LIMIT_KW,
-    DISTINCT_KW,
-    UNION_KW,
-    ALL_KW,
-    STARTS_KW,
-    ENDS_KW,
-    CONTAINS_KW,
-    DIV_KW,
-    MOD_KW,
-    COUNT_KW,
-    EXISTS_KW,
-    SHORTESTPATH_KW,
-    ALLSHORTESTPATHS_KW,
-    // List-predicate keywords (cy-8x5). `ALL_KW` already exists above —
-    // these three join the set so `ANY(x IN xs WHERE p)` etc. lex as
-    // dedicated keyword tokens rather than identifiers. Shared across
-    // GqlAligned and OpenCypherV9 (spec §9), so no dialect gate needed.
-    ANY_KW,
-    NONE_KW,
-    SINGLE_KW,
-
-    // GQL-distinct keyword (cy-8z3 / cy-0hj). `INSERT` is GQL's spelling for
-    // node / edge creation (ISO/IEC 39075:2024 §13.4); openCypher uses
-    // `CREATE`. The lexer recognises `INSERT` unconditionally — the
-    // OpenCypherV9-vs-GqlAligned dialect gate lives in cyrs-sema. The two
-    // qualifiers `NODE` / `EDGE` that follow `INSERT` stay as identifiers
-    // (not keywords) so openCypher's `:NODE` / `:EDGE` label spellings keep
-    // lexing as ordinary patterns; the parser recognises them contextually
-    // after `INSERT` via `at_contextual`.
-    INSERT_KW,
-
-    // GQL-distinct keyword (cy-auh / cy-0hj). `EXCLUDE` is GQL's spelling
-    // for projecting all bindings minus an explicit field list
-    // (ISO/IEC 39075:2024 §14.13.4); openCypher has no equivalent. The
-    // lexer recognises `EXCLUDE` unconditionally — the OpenCypherV9-vs-
-    // GqlAligned dialect gate lives in cyrs-sema. Slot 182 is left empty
-    // for the parallel `FILTER_KW` allocation; this variant pins to
-    // raw 183 explicitly.
-    EXCLUDE_KW = 183,
-
-    // GQL post-projection row filter (cy-r50 / cy-0hj). `FILTER <expr>`
-    // operates on the working table after projection (ISO/IEC 39075:2024
-    // §14.10); openCypher's nearest paraphrase is `WITH ... WHERE`. The
-    // lexer recognises `FILTER` unconditionally — dialect gate lives in
-    // cyrs-sema. Pinned to raw 182 (slot that was reserved by parallel
-    // EXCLUDE_KW landing).
+    OPTIONAL_KW = 129,
+    WHERE_KW = 130,
+    WITH_KW = 131,
+    RETURN_KW = 132,
+    CREATE_KW = 133,
+    MERGE_KW = 134,
+    DELETE_KW = 135,
+    DETACH_KW = 136,
+    SET_KW = 137,
+    REMOVE_KW = 138,
+    UNWIND_KW = 139,
+    CALL_KW = 140,
+    YIELD_KW = 141,
+    ON_KW = 142,
+    AS_KW = 143,
+    AND_KW = 144,
+    OR_KW = 145,
+    XOR_KW = 146,
+    NOT_KW = 147,
+    IN_KW = 148,
+    IS_KW = 149,
+    NULL_KW = 150,
+    TRUE_KW = 151,
+    FALSE_KW = 152,
+    CASE_KW = 153,
+    WHEN_KW = 154,
+    THEN_KW = 155,
+    ELSE_KW = 156,
+    END_KW = 157,
+    ORDER_KW = 158,
+    BY_KW = 159,
+    ASC_KW = 160,
+    ASCENDING_KW = 161,
+    DESC_KW = 162,
+    DESCENDING_KW = 163,
+    SKIP_KW = 164,
+    LIMIT_KW = 165,
+    DISTINCT_KW = 166,
+    UNION_KW = 167,
+    ALL_KW = 168,
+    STARTS_KW = 169,
+    ENDS_KW = 170,
+    CONTAINS_KW = 171,
+    DIV_KW = 172,
+    MOD_KW = 173,
+    COUNT_KW = 174,
+    EXISTS_KW = 175,
+    SHORTESTPATH_KW = 176,
+    ALLSHORTESTPATHS_KW = 177,
+    ANY_KW = 178,
+    NONE_KW = 179,
+    SINGLE_KW = 180,
+    INSERT_KW = 181,
     FILTER_KW = 182,
-
-    // GQL path-selector keyword (cy-3mq / cy-0hj). `SHORTEST` introduces
-    // a path search mode in a NAMED_PATTERN_PART (`p = ANY SHORTEST
-    // (...)`, `p = SHORTEST 3 (...)`; ISO/IEC 39075:2024 §10.4.2).
-    // Pinned to raw 184 (slot reserved for it during parallel work).
+    EXCLUDE_KW = 183,
     SHORTEST_KW = 184,
-
-    // GQL type-assertion keyword (cy-pnp / cy-0hj). `IS TYPED <type>` is
-    // GQL's predicate form for run-time type assertions per ISO/IEC
-    // 39075:2024 §6.5.2; the shorthand `::` lives at the punctuation
-    // level (DOUBLE_COLON, already in the punctuation zone). Slot 184
-    // reserved for parallel work; this variant pins to raw 185.
     TYPED_KW = 185,
-
-    // GQL-distinct MATCH path-mode keywords (cy-q2g / cy-0hj). `REPEATABLE
-    // ELEMENTS` and `DIFFERENT EDGES` (ISO/IEC 39075:2024 §10.6.3) sit
-    // between `MATCH` and the first pattern and select the element-
-    // uniqueness semantics of a variable-length path. All four words are
-    // promoted to lexer-level keywords (verified empty in openCypher TCK
-    // query bodies). The discriminator between the two surface forms is
-    // the leading keyword child of the `PATH_MODE` node.
     REPEATABLE_KW = 186,
     ELEMENTS_KW = 187,
     DIFFERENT_KW = 188,
     EDGES_KW = 189,
-
-    // --- cy-rgqg catalog DDL ---
-    //
-    // GQL catalog-DDL keywords (cy-rgqg, ISO/IEC 39075:2024 §14.14 / §14.15).
-    // `GRAPH`, `SCHEMA`, `COPY`, `OF`, `NEXT` are reserved unconditionally
-    // — verified empty in the openCypher TCK query bodies (`grep -riEw
-    // 'GRAPH|SCHEMA|COPY|OF|NEXT' crates/cyrs-tck/tck/full/features/`
-    // returns only license comments and Gherkin scaffolding, never query
-    // syntax). `LIKE` is *not* reserved: it appears as a relationship
-    // type in the openCypher TCK (`-[:LIKE ...]->`), so the catalog
-    // grammar recognises it contextually as an IDENT after `CREATE
-    // GRAPH … <name>` instead. Slots 190..=194 pinned for parallel-bead
-    // determinism. `ANY` and `TYPED` already live earlier in this enum
-    // (`ANY_KW` = 178, `TYPED_KW` = 185) and are reused here without
-    // duplication.
     GRAPH_KW = 190,
     SCHEMA_KW = 191,
     COPY_KW = 192,
     OF_KW = 193,
     NEXT_KW = 194,
-    // --- end cy-rgqg ---
-
-    // --- cy-9kzx SESSION SET ---
-    // GQL SESSION SET statements (ISO/IEC 39075:2024 §14.15; cy-9kzx).
-    // `SESSION` introduces a top-level session-management statement
-    // category (`SESSION SET GRAPH`, `SESSION SET PROPERTY GRAPH`,
-    // `SESSION SET TIME ZONE`, `SESSION SET VALUE`). `ZONE` is reserved
-    // as a keyword because it always appears in the fixed `TIME ZONE`
-    // phrase and no openCypher query body uses it as an identifier
-    // (verified empty: `grep -rwi 'ZONE' tck/full/`). The other
-    // session-set words (`GRAPH`, `PROPERTY`, `TIME`, `VALUE`, `IF`,
-    // `CURRENT_GRAPH`, `CURRENT_PROPERTY_GRAPH`) stay as ordinary
-    // identifiers and are recognised contextually in the parser to
-    // keep the openCypher TCK pass-rate untouched. `NOT` / `EXISTS` are
-    // already reserved keywords (see above). Slots 195..=196 (rebased
-    // from 190..=191, since cy-rgqg claimed 190..=194 for catalog DDL).
     SESSION_KW = 195,
     ZONE_KW = 196,
-    // --- end cy-9kzx ---
-
-    // --- cy-71t0 GROUP BY ---
-    // GQL-distinct `GROUP BY` keyword (ISO/IEC 39075:2024 §14.13.3,
-    // `groupByClause`). The `BY` half reuses the existing `BY_KW`
-    // (introduced for ORDER BY in cy-nom). `GROUP` is accepted only at
-    // clause level inside `RETURN_CLAUSE`; in expression position it
-    // remains an ordinary identifier so existing fixtures that bind
-    // `group` as a variable name keep parsing.  Slot 197.
     GROUP_KW = 197,
-    // --- end cy-71t0 ---
-
-    // --- cy-z0x8 OFFSET + NULLS FIRST/LAST ---
-    // GQL-distinct keywords for the `offsetClause` synonym of `SKIP`
-    // (ISO/IEC 39075:2024 §14.13.7) and the `nullOrdering` trailer of a
-    // sort specification (ISO §14.13.6). All four words appear only at
-    // clause level (inside RETURN/WITH trailers or inside an ORDER BY
-    // sort item); they stay as ordinary identifiers in expression
-    // position so existing fixtures binding `offset` / `nulls` / `first`
-    // / `last` as variable names keep parsing.  Slots 198..=201.
     OFFSET_KW = 198,
     NULLS_KW = 199,
     FIRST_KW = 200,
     LAST_KW = 201,
-    // --- end cy-z0x8 ---
-
-    // --- cy-dwem truthValue predicate ---
-    // GQL-distinct `IS [NOT] UNKNOWN` truth-value tail
-    // (ISO/IEC 39075:2024 §20.1 `truthValuePredicatePart2 / truthValue`).
-    // `TRUE_KW` / `FALSE_KW` are already reserved at slots 151/152.
-    // The variant is RESERVED but the lexer does not currently emit
-    // it — `UNKNOWN` is recognised contextually in the IS-postfix
-    // dispatch (see `grammar/expression.rs`).  This preserves
-    // pre-existing fixtures that bind `unknown` as an ordinary
-    // identifier (e.g. cyrs-sema's `CALL unknown.procedure()` test).
-    // The slot is held for a future full-keyword promotion if and
-    // when the corpus is audited and the contextual recognition is
-    // no longer required.
     UNKNOWN_KW = 202,
-    // --- end cy-dwem ---
+    BINDING_KW = 203,
+    BINDINGS_KW = 204,
+    TABLE_KW = 205,
+    PROPERTY_KW = 206,
+    ORDINALITY_KW = 207,
+    TYPE_KW = 208,
+    TRANSACTION_KW = 209,
+    READ_KW = 210,
+    WRITE_KW = 211,
+    ONLY_KW = 212,
+    KEEP_KW = 213,
+    WALK_KW = 214,
+    TRAIL_KW = 215,
+    SIMPLE_KW = 216,
+    ACYCLIC_KW = 217,
+    GROUPS_KW = 218,
+    EDGE_KW = 219,
+    RELATIONSHIP_KW = 220,
+    RELATIONSHIPS_KW = 221,
+    ELEMENT_KW = 222,
+    NODE_KW = 223,
+    VERTEX_KW = 224,
+    DIRECTED_KW = 225,
+    UNDIRECTED_KW = 226,
+    CONNECTING_KW = 227,
+    TO_KW = 228,
+    LABEL_KW = 229,
+    LABELS_KW = 230,
+    LABELED_KW = 231,
+    SOURCE_KW = 232,
+    DESTINATION_KW = 233,
+    NORMALIZED_KW = 234,
+    NFC_KW = 235,
+    NFD_KW = 236,
+    NFKC_KW = 237,
+    NFKD_KW = 238,
+    WITHOUT_KW = 239,
+    SELECT_KW = 240,
+    FROM_KW = 241,
+    HAVING_KW = 242,
+    LET_KW = 243,
+    FOR_KW = 244,
+    USE_KW = 245,
+    FINISH_KW = 246,
+    DROP_KW = 247,
+    EXCEPT_KW = 248,
+    INTERSECT_KW = 249,
+    OTHERWISE_KW = 250,
+    NODETACH_KW = 251,
+    VALUE_KW = 252,
+    AT_KW = 253,
+    HOME_SCHEMA_KW = 254,
+    CURRENT_SCHEMA_KW = 255,
+    HOME_GRAPH_KW = 256,
+    HOME_PROPERTY_GRAPH_KW = 257,
+    CURRENT_GRAPH_KW = 258,
+    CURRENT_PROPERTY_GRAPH_KW = 259,
+    VARIABLE_KW = 260,
+    IF_KW = 261,
+    REPLACE_KW = 262,
+    LIKE_KW = 263,
+    START_KW = 264,
+    COMMIT_KW = 265,
+    ROLLBACK_KW = 266,
+    RESET_KW = 267,
+    CLOSE_KW = 268,
+    PARAMETER_KW = 269,
+    PARAMETERS_KW = 270,
+    CHARACTERISTICS_KW = 271,
+    TIME_KW = 272,
+    PATH_KW = 273,
+    PATHS_KW = 274,
+    IMPLIES_KW = 275,
+    LIST_KW = 276,
+    ARRAY_KW = 277,
+    RECORD_KW = 278,
+    CAST_KW = 279,
+    LEADING_KW = 280,
+    TRAILING_KW = 281,
+    BOTH_KW = 282,
+    TRIM_KW = 283,
+    DATE_KW = 284,
+    DATETIME_KW = 285,
+    TIMESTAMP_KW = 286,
+    DURATION_KW = 287,
+    DURATION_BETWEEN_KW = 288,
+    DAY_KW = 289,
+    YEAR_KW = 290,
+    MONTH_KW = 291,
+    SECOND_KW = 292,
+    LOCAL_KW = 293,
+    ZONED_KW = 294,
+    PRECISION_KW = 295,
+    SMALL_KW = 296,
+    BIG_KW = 297,
+    SIGNED_KW = 298,
+    UNSIGNED_KW = 299,
+    NOTHING_KW = 300,
+    INTEGER_KW = 301,
+    DOUBLE_KW = 302,
 
-    // =====================================================================
-    // Syntax nodes (320..768)
-    // =====================================================================
-
-    // Roots
+    // Nodes
     SOURCE_FILE = 320,
-    STATEMENT,
-
-    // Clauses
-    MATCH_CLAUSE,
-    OPTIONAL_MATCH_CLAUSE,
-    WHERE_CLAUSE,
-    WITH_CLAUSE,
-    RETURN_CLAUSE,
-    CREATE_CLAUSE,
-    MERGE_CLAUSE,
-    SET_CLAUSE,
-    REMOVE_CLAUSE,
-    DELETE_CLAUSE,
-    UNWIND_CLAUSE,
-    CALL_CLAUSE,
-    UNION_TAIL,
-    MERGE_ACTION,
-
-    // Return body
-    RETURN_BODY,
-    RETURN_ITEMS,
-    RETURN_ITEM,
-    ORDER_BY,
-    ORDER_ITEM,
-    SKIP_SUBCLAUSE,
-    LIMIT_SUBCLAUSE,
-
-    // Patterns
-    PATTERN,
-    PATTERN_PART,
-    NAMED_PATTERN_PART,
-    NODE_PATTERN,
-    REL_PATTERN,
-    REL_DETAIL,
-    REL_LENGTH,
-    LABEL_EXPR,
-    REL_TYPE_EXPR,
-    PROPERTY_MAP,
-
-    // Set / remove
-    SET_ITEM,
-    REMOVE_ITEM,
-
-    // Call
-    YIELD_SUBCLAUSE,
-    YIELD_ITEM,
-    PROCEDURE_NAME,
-
-    // Expressions
-    BINARY_EXPR,
-    UNARY_EXPR,
-    POSTFIX_EXPR,
-    LITERAL_EXPR,
-    VAR_EXPR,
-    PROP_ACCESS_EXPR,
-    SUBSCRIPT_EXPR,
-    LIST_LITERAL,
-    MAP_LITERAL,
-    MAP_PROJECTION,
-    MAP_PROJECTION_ITEM,
-    CASE_EXPR,
-    CASE_WHEN_ARM,
-    CASE_ELSE_ARM,
-    FUNCTION_CALL,
-    CALL_ARGS,
-    PAREN_EXPR,
-    LIST_COMPREHENSION,
-    PATTERN_COMPREHENSION,
-    PATTERN_PREDICATE,
-    PARAM_EXPR,
-    IS_NULL_EXPR,
-    IN_EXPR,
-    REGEX_MATCH_EXPR,
-    STRING_OP_EXPR,
-
-    // Shared
-    NAME,
-    ARG_LIST,
-
-    // List indexing / slicing (cy-7s6.1). Kept at the end of the node zone
-    // to preserve numeric stability of the already-assigned variants above.
-    INDEX_EXPR,
-    SLICE_EXPR,
-
-    // List predicates: ANY / ALL / NONE / SINGLE (cy-8x5). Appended at the
-    // end of the node zone for the same stability reason as cy-7s6.1. The
-    // discriminant between the four is carried by the first keyword child
-    // token (ANY_KW / ALL_KW / NONE_KW / SINGLE_KW) so a single node kind
-    // covers all four surface forms.
-    LIST_PREDICATE_EXPR,
-
-    // shortestPath / allShortestPaths pattern (cy-b5b, spec §6.4 / §19
-    // "shortest-path"). Wraps the inner path pattern; the discriminant
-    // between `shortestPath(...)` and `allShortestPaths(...)` is the
-    // first keyword child token (SHORTESTPATH_KW vs ALLSHORTESTPATHS_KW),
-    // matching the LIST_PREDICATE_EXPR pattern above.
-    SHORTEST_PATH_PATTERN,
-
-    // GQL-distinct write clause (cy-8z3 / cy-0hj). `INSERT NODE` / `INSERT
-    // EDGE` is GQL's spelling for `CREATE`-style data creation per
-    // ISO/IEC 39075:2024 §13.4. Appended at the end of the node zone to
-    // preserve the numeric stability of the prior variants. The NODE /
-    // EDGE qualifier appears as an ordinary IDENT child token (contextual
-    // recognition in the parser); the discriminant between the two forms
-    // is the textual identifier under the `INSERT_KW`.
-    INSERT_CLAUSE,
-
-    // GQL post-projection row filter (cy-r50, ISO/IEC 39075:2024 §14.10).
-    // Mirrors `WHERE_CLAUSE` shape (single Expr child) but lives at
-    // clause level so it can chain after RETURN / WITH projection. Slot
-    // 390 reserved for it by parallel work.
+    STATEMENT = 321,
+    MATCH_CLAUSE = 322,
+    OPTIONAL_MATCH_CLAUSE = 323,
+    WHERE_CLAUSE = 324,
+    WITH_CLAUSE = 325,
+    RETURN_CLAUSE = 326,
+    CREATE_CLAUSE = 327,
+    MERGE_CLAUSE = 328,
+    SET_CLAUSE = 329,
+    REMOVE_CLAUSE = 330,
+    DELETE_CLAUSE = 331,
+    UNWIND_CLAUSE = 332,
+    CALL_CLAUSE = 333,
+    UNION_TAIL = 334,
+    MERGE_ACTION = 335,
+    RETURN_BODY = 336,
+    RETURN_ITEMS = 337,
+    RETURN_ITEM = 338,
+    ORDER_BY = 339,
+    ORDER_ITEM = 340,
+    SKIP_SUBCLAUSE = 341,
+    LIMIT_SUBCLAUSE = 342,
+    PATTERN = 343,
+    PATTERN_PART = 344,
+    NAMED_PATTERN_PART = 345,
+    NODE_PATTERN = 346,
+    REL_PATTERN = 347,
+    REL_DETAIL = 348,
+    REL_LENGTH = 349,
+    LABEL_EXPR = 350,
+    REL_TYPE_EXPR = 351,
+    PROPERTY_MAP = 352,
+    SET_ITEM = 353,
+    REMOVE_ITEM = 354,
+    YIELD_SUBCLAUSE = 355,
+    YIELD_ITEM = 356,
+    PROCEDURE_NAME = 357,
+    BINARY_EXPR = 358,
+    UNARY_EXPR = 359,
+    POSTFIX_EXPR = 360,
+    LITERAL_EXPR = 361,
+    VAR_EXPR = 362,
+    PROP_ACCESS_EXPR = 363,
+    SUBSCRIPT_EXPR = 364,
+    LIST_LITERAL = 365,
+    MAP_LITERAL = 366,
+    MAP_PROJECTION = 367,
+    MAP_PROJECTION_ITEM = 368,
+    CASE_EXPR = 369,
+    CASE_WHEN_ARM = 370,
+    CASE_ELSE_ARM = 371,
+    FUNCTION_CALL = 372,
+    CALL_ARGS = 373,
+    PAREN_EXPR = 374,
+    LIST_COMPREHENSION = 375,
+    PATTERN_COMPREHENSION = 376,
+    PATTERN_PREDICATE = 377,
+    PARAM_EXPR = 378,
+    IS_NULL_EXPR = 379,
+    IN_EXPR = 380,
+    REGEX_MATCH_EXPR = 381,
+    STRING_OP_EXPR = 382,
+    NAME = 383,
+    ARG_LIST = 384,
+    INDEX_EXPR = 385,
+    SLICE_EXPR = 386,
+    LIST_PREDICATE_EXPR = 387,
+    SHORTEST_PATH_PATTERN = 388,
+    INSERT_CLAUSE = 389,
     FILTER_CLAUSE = 390,
-
-    // GQL path selector (cy-3mq, ISO/IEC 39075:2024 §10.4.2). Sits
-    // inside a NAMED_PATTERN_PART between the binder's `=` and the path
-    // pattern; collapses `ANY SHORTEST`, `ALL SHORTEST`, and `SHORTEST k`
-    // surface forms into one node whose discriminant is the leading
-    // keyword child. Slot 393 reserved for it.
-    PATH_SELECTOR = 393,
-
-    // GQL `OPTIONAL CALL` qualifier (cy-tdl, ISO/IEC 39075:2024 §14.11.3).
-    // Wraps the same body shape as `CALL_CLAUSE` but signals that the
-    // procedure invocation is optional: the GQL semantics return the
-    // empty multiset on failure rather than propagating an error. The
-    // discriminant is the leading `OPTIONAL_KW` child token; the rest of
-    // the node mirrors `CALL_CLAUSE`. Raw value 391: slot 390 is reserved
-    // for `FILTER_CLAUSE` (parallel bead).
     OPTIONAL_CALL_CLAUSE = 391,
-
-    // GQL-distinct return-projection trailer (cy-auh / cy-0hj). `RETURN n
-    // EXCLUDE password` (ISO/IEC 39075:2024 §14.13.4) projects all of `n`'s
-    // bindings minus the listed field names. Wrapped inside a `RETURN_CLAUSE`
-    // (after the `RETURN_ITEMS` and before the `ORDER_BY` / `SKIP` / `LIMIT`
-    // trailers). Slot 390 (`FILTER_CLAUSE`) reserved for parallel bead.
     RETURN_EXCLUDE = 392,
-
-    // GQL type-assertion nodes (cy-pnp, ISO/IEC 39075:2024 §6.5.2 / §6.2).
-    // `IS_TYPED_EXPR` wraps `<expr> IS [NOT] TYPED <TypeName>`; the
-    // `IS NULL` path stays on `IS_NULL_EXPR` (no merger so HIR / sema can
-    // discriminate without inspecting child tokens). `TYPE_CAST_EXPR`
-    // wraps `<expr> :: <TypeName>` — the typed-value shorthand. Both
-    // carry a `TYPE_NAME` child whose first IDENT is the head type name
-    // (`INTEGER`, `STRING`, `ZONED`, …) followed by zero or more
-    // continuation IDENTs (e.g. `ZONED DATETIME`).
+    PATH_SELECTOR = 393,
     IS_TYPED_EXPR = 394,
-    TYPE_CAST_EXPR,
-    TYPE_NAME,
-
-    // GQL-distinct MATCH path-mode (cy-q2g / cy-0hj). Wraps the two-token
-    // pair `REPEATABLE ELEMENTS` or `DIFFERENT EDGES` (ISO/IEC 39075:2024
-    // §10.6.3) that follows `MATCH` and selects the element-uniqueness
-    // semantics of the patterns to its right.
+    TYPE_CAST_EXPR = 395,
+    TYPE_NAME = 396,
     PATH_MODE = 397,
-
-    // --- cy-51we typed literals + standalone INSERT ---
-    // GQL typed temporal literal (cy-51we, ISO/IEC 39075:2024 §10.6).
-    // Surface forms: `DATE 'YYYY-MM-DD'`, `DATETIME '…'`, `TIME '…'`,
-    // `TIMESTAMP '…'`, `DURATION '…'`. The introducer (`DATE` / `DATETIME`
-    // / `TIME` / `TIMESTAMP` / `DURATION`) is recognised CONTEXTUALLY at
-    // the parser level — it stays as an `IDENT` token so that openCypher
-    // queries can still spell `date` as a property key (e.g.
-    // `CREATE (:A {date: date({year: 1910, month: 5, day: 6})})`) or as
-    // a function-call identifier (`date(...)`). The discriminant between
-    // the five surface forms is the textual content of the leading IDENT
-    // child; downstream passes inspect the token text to classify.
     TYPED_TEMPORAL_LITERAL = 398,
-    // --- end cy-51we ---
-
-    // --- cy-rgqg catalog DDL ---
-    //
-    // GQL catalog-DDL statement and helper nodes (cy-rgqg, ISO/IEC
-    // 39075:2024 §14.14 / §14.15). `CREATE GRAPH` / `CREATE SCHEMA` sit
-    // at top-level statement scope (alongside `STATEMENT`), so the
-    // `SOURCE_FILE` walks them in the same loop. Slots 399..=408 pinned
-    // (rebased onto cy-51we's 398, original allocation was 398..=407).
-    //
-    //   CATALOG_CREATE_GRAPH_STMT  — `CREATE GRAPH …` (5 surface forms)
-    //   CATALOG_CREATE_SCHEMA_STMT — `CREATE SCHEMA /path`
-    //   GRAPH_NAME                 — wrapper for the bound graph name
-    //                                 (IDENT or PATH_IDENT)
-    //   PATH_IDENT                 — slash-prefixed catalog path
-    //                                 (`/foo`, `/foo/bar`)
-    //   GRAPH_TYPE_REF             — `::name`, `TYPED name`, `name`,
-    //                                 `ANY`, or `:: { … }` / `{ … }`
-    //   INLINE_GRAPH_TYPE          — `{ (Label :Label { prop TYPE, … }) }`
-    //   GRAPH_TYPE_ELEMENT         — one `(...)` element inside the
-    //                                 inline graph-type literal
-    //   PROPERTY_TYPE_MAP          — `{ prop TYPE, prop TYPE, … }`
-    //                                 (inside a `GRAPH_TYPE_ELEMENT`)
-    //   PROPERTY_TYPE_DECL         — `prop TYPE` (one map entry)
-    //   GRAPH_SOURCE               — trailing `LIKE …` or `AS COPY OF …`
     CATALOG_CREATE_GRAPH_STMT = 399,
     CATALOG_CREATE_SCHEMA_STMT = 400,
     GRAPH_NAME = 401,
@@ -488,514 +357,417 @@ pub enum SyntaxKind {
     PROPERTY_TYPE_MAP = 406,
     PROPERTY_TYPE_DECL = 407,
     GRAPH_SOURCE = 408,
-    // --- end cy-rgqg ---
-
-    // --- cy-9kzx SESSION SET ---
-    // GQL SESSION SET top-level statement (ISO/IEC 39075:2024 §14.15;
-    // cy-9kzx). `SESSION_SET_STMT` sits directly under `SOURCE_FILE` —
-    // it is not a `STATEMENT` because it is not a query (no `Clause+`
-    // body, no `UNION` participation). The four sub-forms (graph
-    // selector, property-graph selector, time-zone, value/parameter)
-    // share the same outer node; the discriminant is the inner variant
-    // child (`SESSION_SET_GRAPH_VARIANT`, `SESSION_SET_TIME_ZONE_VARIANT`,
-    // `SESSION_SET_VALUE_VARIANT`). The `PROPERTY GRAPH` variation
-    // collapses into `SESSION_SET_GRAPH_VARIANT` with an optional
-    // leading `PROPERTY` IDENT child — both forms have the same
-    // semantic shape (assign-graph-ref). Slots 409..=412 (rebased from
-    // 402..=405, since cy-rgqg claimed 399..=408 for catalog DDL).
     SESSION_SET_STMT = 409,
     SESSION_SET_GRAPH_VARIANT = 410,
     SESSION_SET_TIME_ZONE_VARIANT = 411,
     SESSION_SET_VALUE_VARIANT = 412,
-    // --- end cy-9kzx ---
-
-    // --- cy-p1u5 EXISTS parser-only ---
-    // GQL-distinct EXISTS subquery shapes (ISO/IEC 39075:2024 §10.7 / §14.10):
-    //
-    //   * `EXISTS { <Statement> }` — braced subquery containing a full
-    //     SingleQuery (clauses including RETURN). ISO §10.7.
-    //   * `EXISTS ( MATCH … )` — parenthesised subquery whose body is a
-    //     single MATCH-block statement (no RETURN required). OpenGQL
-    //     samples shape.
-    //
-    // Both shapes are accepted at the CST/AST level by this bead so the
-    // OpenGQL `match_with_exists_predicate_*` samples flip to "Parser
-    // accepts? yes". Full subquery semantics (scope graph, existential
-    // semantics) remain deferred per spec §20 D1 / N4; the deferred-
-    // feature diagnostic (E4017) fires from sema, not the parser. Slot
-    // 413 (rebased from 398, since cy-51we/cy-rgqg/cy-9kzx claimed
-    // 398..=412).
     EXISTS_SUBQUERY_EXPR = 413,
-    // --- end cy-p1u5 ---
-
-    // --- cy-71t0 GROUP BY ---
-    // CST node for `GROUP BY <expr-list>` inside `RETURN_CLAUSE`
-    // (ISO/IEC 39075:2024 §14.13.3 `returnStatementBody groupByClause?`).
-    // GQL-distinct: openCypher v9 uses implicit grouping.  The node
-    // appears between `RETURN_EXCLUDE` and `ORDER_BY` in the return-body
-    // trailer; HIR/sema lowering is light-touch (the children round-trip
-    // through the AST accessor but the planner does not yet honour them —
-    // see `cyrs-plan` follow-up).  Slot 414.
     GROUP_BY = 414,
-    // --- end cy-71t0 ---
-
-    // --- cy-z0x8 OFFSET + NULLS FIRST/LAST ---
-    // CST node for `NULLS FIRST` / `NULLS LAST` (ISO/IEC 39075:2024
-    // §14.13.6 `nullOrdering`) appearing inside an `ORDER_ITEM` after
-    // the optional `ASC` / `DESC` direction.  GQL-distinct: openCypher
-    // v9 has no nulls-ordering surface.  The discriminant between
-    // FIRST / LAST is the second keyword child token (FIRST_KW /
-    // LAST_KW); the leading NULLS_KW is the introducer.  Slot 420.
-    NULL_ORDERING = 420,
-    // --- end cy-z0x8 ---
-
-    // --- cy-dwem truthValue predicate ---
-    // CST node for the truth-value predicate
-    // `<expr> IS [NOT] (TRUE | FALSE | UNKNOWN)`
-    // (ISO/IEC 39075:2024 §20.1 `truthValuePredicatePart2 / truthValue`).
-    // Sits at expression-postfix priority alongside `IS_NULL_EXPR` /
-    // `IS_TYPED_EXPR`.  Slot 421.
-    TRUTH_VALUE_PREDICATE = 421,
-    // --- end cy-dwem ---
-    // --- cy-p3cl label-expression operators ---
-    // CST nodes for ISO/IEC 39075:2024 §16.4 `labelExpression`.
-    // The classical Cypher form `(n:A:B)` (colon-conjunction) is still
-    // produced as a flat `LABEL_EXPR`; the new compound operators wrap
-    // sub-expressions as dedicated nodes so HIR / sema can pattern-match
-    // on the operator without re-walking tokens.  Conjunction (`&`),
-    // disjunction (`|`), negation (`!`), wildcard (`%`), and the
-    // explicit parenthesised form are all admitted only after the
-    // leading `:` of a `NODE_PATTERN` — rel-type expressions continue
-    // to consume `|` as their own type-disjunction separator.
     LABEL_NEGATION_EXPR = 415,
     LABEL_CONJUNCTION_EXPR = 416,
     LABEL_DISJUNCTION_EXPR = 417,
     LABEL_WILDCARD_EXPR = 418,
     LABEL_PAREN_EXPR = 419,
-    // --- end cy-p3cl ---
+    NULL_ORDERING = 420,
+    TRUTH_VALUE_PREDICATE = 421,
+    CATALOG_DROP_STMT = 422,
+    CATALOG_CREATE_GRAPH_TYPE_STMT = 423,
+    CATALOG_REF = 424,
+    NEXT_TAIL = 425,
+    PROCEDURE_BLOCK = 426,
+    AT_SCHEMA_CLAUSE = 427,
+    BINDING_DEF = 428,
+    USE_CLAUSE = 429,
+    LET_CLAUSE = 430,
+    LET_ITEM = 431,
+    FOR_CLAUSE = 432,
+    FINISH_CLAUSE = 433,
+    PAGE_CLAUSE = 434,
+    SELECT_CLAUSE = 435,
+    SELECT_SOURCE = 436,
+    HAVING_CLAUSE = 437,
+    SCOPE_CLAUSE = 438,
+    INLINE_CALL_CLAUSE = 439,
+    OPTIONAL_BLOCK = 440,
+    KEEP_CLAUSE = 441,
+    PAREN_PATH = 442,
+    PATH_ALTERNATION = 443,
+    PATH_TERM = 444,
+    SIMPLIFIED_PATH = 445,
+    SIMPLIFIED_ALTERNATION = 446,
+    SIMPLIFIED_CONCAT = 447,
+    SIMPLIFIED_CONJUNCTION = 448,
+    SIMPLIFIED_QUANTIFIED = 449,
+    SIMPLIFIED_DIRECTED = 450,
+    SIMPLIFIED_NEGATION = 451,
+    SIMPLIFIED_PAREN = 452,
+    LET_EXPR = 453,
+    CAST_EXPR = 454,
+    VALUE_QUERY_EXPR = 455,
+    PATH_CONSTRUCTOR = 456,
+    GRAPH_EXPR = 457,
+    TABLE_EXPR = 458,
+    LABEL_PREDICATE = 459,
+    DIRECTED_PREDICATE = 460,
+    ENDPOINT_PREDICATE = 461,
+    NORMALIZED_PREDICATE = 462,
+    WHEN_OPERAND = 463,
+    TRIM_ARGS = 464,
+    DURATION_QUALIFIER = 465,
+    LIST_TYPE = 466,
+    UNION_TYPE = 467,
+    RECORD_TYPE = 468,
+    NODE_TYPE = 469,
+    EDGE_TYPE = 470,
+    GRAPH_TYPE = 471,
+    TABLE_TYPE = 472,
+    TYPE_FILLER = 473,
+    ENDPOINT_PAIR = 474,
+    SESSION_SET_SCHEMA_VARIANT = 475,
+    SESSION_SET_TABLE_VARIANT = 476,
+    SESSION_RESET_STMT = 477,
+    SESSION_CLOSE_STMT = 478,
+    START_TRANSACTION_STMT = 479,
+    COMMIT_STMT = 480,
+    ROLLBACK_STMT = 481,
 
-    // =====================================================================
-    // Errors & EOF (768..1024)
-    // =====================================================================
+    // Sentinels
     ERROR = 768,
     EOF = 769,
-    // Reserved for future expansion; additions keep numeric stability.
 }
 
 impl SyntaxKind {
-    /// Convert a raw u16 back into a `SyntaxKind`. Returns `None` for
-    /// values not in the enumeration.
-    #[must_use]
-    pub fn from_u16(raw: u16) -> Option<Self> {
-        // Safety-free check: reject values outside any defined slot.
-        // A hand-written match is the rowan-canonical pattern. Generated
-        // here via an internal macro invocation to keep the match in sync
-        // with the enum above.
-        Some(match raw {
-            0 => Self::WHITESPACE,
-            1 => Self::LINE_COMMENT,
-            2 => Self::BLOCK_COMMENT,
-
-            16 => Self::IDENT,
-            17 => Self::QUOTED_IDENT,
-            18 => Self::INT_LITERAL,
-            19 => Self::FLOAT_LITERAL,
-            20 => Self::STRING_LITERAL,
-            21 => Self::PARAM,
-            22 => Self::BOOL_LITERAL,
-            23 => Self::NULL_LITERAL,
-
-            48 => Self::L_PAREN,
-            49 => Self::R_PAREN,
-            50 => Self::L_BRACK,
-            51 => Self::R_BRACK,
-            52 => Self::L_BRACE,
-            53 => Self::R_BRACE,
-            54 => Self::COMMA,
-            55 => Self::SEMI,
-            56 => Self::COLON,
-            57 => Self::DOUBLE_COLON,
-            58 => Self::DOT,
-            59 => Self::DOT_DOT,
-            60 => Self::PIPE,
-            61 => Self::STAR,
-            62 => Self::PLUS,
-            63 => Self::MINUS,
-            64 => Self::SLASH,
-            65 => Self::PERCENT,
-            66 => Self::CARET,
-            67 => Self::EQ,
-            68 => Self::NEQ,
-            69 => Self::BANG_EQ,
-            70 => Self::LT,
-            71 => Self::LE,
-            72 => Self::GT,
-            73 => Self::GE,
-            74 => Self::ARROW_R,
-            75 => Self::ARROW_L,
-            76 => Self::REGEX_EQ,
-            77 => Self::DOLLAR,
-            78 => Self::BANG,
-            79 => Self::AMP,
-
-            128 => Self::MATCH_KW,
-            129 => Self::OPTIONAL_KW,
-            130 => Self::WHERE_KW,
-            131 => Self::WITH_KW,
-            132 => Self::RETURN_KW,
-            133 => Self::CREATE_KW,
-            134 => Self::MERGE_KW,
-            135 => Self::DELETE_KW,
-            136 => Self::DETACH_KW,
-            137 => Self::SET_KW,
-            138 => Self::REMOVE_KW,
-            139 => Self::UNWIND_KW,
-            140 => Self::CALL_KW,
-            141 => Self::YIELD_KW,
-            142 => Self::ON_KW,
-            143 => Self::AS_KW,
-            144 => Self::AND_KW,
-            145 => Self::OR_KW,
-            146 => Self::XOR_KW,
-            147 => Self::NOT_KW,
-            148 => Self::IN_KW,
-            149 => Self::IS_KW,
-            150 => Self::NULL_KW,
-            151 => Self::TRUE_KW,
-            152 => Self::FALSE_KW,
-            153 => Self::CASE_KW,
-            154 => Self::WHEN_KW,
-            155 => Self::THEN_KW,
-            156 => Self::ELSE_KW,
-            157 => Self::END_KW,
-            158 => Self::ORDER_KW,
-            159 => Self::BY_KW,
-            160 => Self::ASC_KW,
-            161 => Self::ASCENDING_KW,
-            162 => Self::DESC_KW,
-            163 => Self::DESCENDING_KW,
-            164 => Self::SKIP_KW,
-            165 => Self::LIMIT_KW,
-            166 => Self::DISTINCT_KW,
-            167 => Self::UNION_KW,
-            168 => Self::ALL_KW,
-            169 => Self::STARTS_KW,
-            170 => Self::ENDS_KW,
-            171 => Self::CONTAINS_KW,
-            172 => Self::DIV_KW,
-            173 => Self::MOD_KW,
-            174 => Self::COUNT_KW,
-            175 => Self::EXISTS_KW,
-            176 => Self::SHORTESTPATH_KW,
-            177 => Self::ALLSHORTESTPATHS_KW,
-            178 => Self::ANY_KW,
-            179 => Self::NONE_KW,
-            180 => Self::SINGLE_KW,
-            181 => Self::INSERT_KW,
-            182 => Self::FILTER_KW,
-            183 => Self::EXCLUDE_KW,
-            184 => Self::SHORTEST_KW,
-            185 => Self::TYPED_KW,
-            186 => Self::REPEATABLE_KW,
-            187 => Self::ELEMENTS_KW,
-            188 => Self::DIFFERENT_KW,
-            189 => Self::EDGES_KW,
-            190 => Self::GRAPH_KW,
-            191 => Self::SCHEMA_KW,
-            192 => Self::COPY_KW,
-            193 => Self::OF_KW,
-            194 => Self::NEXT_KW,
-            // --- cy-9kzx SESSION SET ---
-            195 => Self::SESSION_KW,
-            196 => Self::ZONE_KW,
-            197 => Self::GROUP_KW,
-            // --- end cy-9kzx ---
-            // --- cy-z0x8 OFFSET + NULLS FIRST/LAST ---
-            198 => Self::OFFSET_KW,
-            199 => Self::NULLS_KW,
-            200 => Self::FIRST_KW,
-            201 => Self::LAST_KW,
-            // --- end cy-z0x8 ---
-            // --- cy-dwem truthValue ---
-            202 => Self::UNKNOWN_KW,
-            // --- end cy-dwem ---
-            320 => Self::SOURCE_FILE,
-            321 => Self::STATEMENT,
-            322 => Self::MATCH_CLAUSE,
-            323 => Self::OPTIONAL_MATCH_CLAUSE,
-            324 => Self::WHERE_CLAUSE,
-            325 => Self::WITH_CLAUSE,
-            326 => Self::RETURN_CLAUSE,
-            327 => Self::CREATE_CLAUSE,
-            328 => Self::MERGE_CLAUSE,
-            329 => Self::SET_CLAUSE,
-            330 => Self::REMOVE_CLAUSE,
-            331 => Self::DELETE_CLAUSE,
-            332 => Self::UNWIND_CLAUSE,
-            333 => Self::CALL_CLAUSE,
-            334 => Self::UNION_TAIL,
-            335 => Self::MERGE_ACTION,
-            336 => Self::RETURN_BODY,
-            337 => Self::RETURN_ITEMS,
-            338 => Self::RETURN_ITEM,
-            339 => Self::ORDER_BY,
-            340 => Self::ORDER_ITEM,
-            341 => Self::SKIP_SUBCLAUSE,
-            342 => Self::LIMIT_SUBCLAUSE,
-            343 => Self::PATTERN,
-            344 => Self::PATTERN_PART,
-            345 => Self::NAMED_PATTERN_PART,
-            346 => Self::NODE_PATTERN,
-            347 => Self::REL_PATTERN,
-            348 => Self::REL_DETAIL,
-            349 => Self::REL_LENGTH,
-            350 => Self::LABEL_EXPR,
-            351 => Self::REL_TYPE_EXPR,
-            352 => Self::PROPERTY_MAP,
-            353 => Self::SET_ITEM,
-            354 => Self::REMOVE_ITEM,
-            355 => Self::YIELD_SUBCLAUSE,
-            356 => Self::YIELD_ITEM,
-            357 => Self::PROCEDURE_NAME,
-            358 => Self::BINARY_EXPR,
-            359 => Self::UNARY_EXPR,
-            360 => Self::POSTFIX_EXPR,
-            361 => Self::LITERAL_EXPR,
-            362 => Self::VAR_EXPR,
-            363 => Self::PROP_ACCESS_EXPR,
-            364 => Self::SUBSCRIPT_EXPR,
-            365 => Self::LIST_LITERAL,
-            366 => Self::MAP_LITERAL,
-            367 => Self::MAP_PROJECTION,
-            368 => Self::MAP_PROJECTION_ITEM,
-            369 => Self::CASE_EXPR,
-            370 => Self::CASE_WHEN_ARM,
-            371 => Self::CASE_ELSE_ARM,
-            372 => Self::FUNCTION_CALL,
-            373 => Self::CALL_ARGS,
-            374 => Self::PAREN_EXPR,
-            375 => Self::LIST_COMPREHENSION,
-            376 => Self::PATTERN_COMPREHENSION,
-            377 => Self::PATTERN_PREDICATE,
-            378 => Self::PARAM_EXPR,
-            379 => Self::IS_NULL_EXPR,
-            380 => Self::IN_EXPR,
-            381 => Self::REGEX_MATCH_EXPR,
-            382 => Self::STRING_OP_EXPR,
-            383 => Self::NAME,
-            384 => Self::ARG_LIST,
-            385 => Self::INDEX_EXPR,
-            386 => Self::SLICE_EXPR,
-            387 => Self::LIST_PREDICATE_EXPR,
-            388 => Self::SHORTEST_PATH_PATTERN,
-            389 => Self::INSERT_CLAUSE,
-            390 => Self::FILTER_CLAUSE,
-            391 => Self::OPTIONAL_CALL_CLAUSE,
-            393 => Self::PATH_SELECTOR,
-            392 => Self::RETURN_EXCLUDE,
-            394 => Self::IS_TYPED_EXPR,
-            395 => Self::TYPE_CAST_EXPR,
-            396 => Self::TYPE_NAME,
-            397 => Self::PATH_MODE,
-            398 => Self::TYPED_TEMPORAL_LITERAL,
-            399 => Self::CATALOG_CREATE_GRAPH_STMT,
-            400 => Self::CATALOG_CREATE_SCHEMA_STMT,
-            401 => Self::GRAPH_NAME,
-            402 => Self::PATH_IDENT,
-            403 => Self::GRAPH_TYPE_REF,
-            404 => Self::INLINE_GRAPH_TYPE,
-            405 => Self::GRAPH_TYPE_ELEMENT,
-            406 => Self::PROPERTY_TYPE_MAP,
-            407 => Self::PROPERTY_TYPE_DECL,
-            408 => Self::GRAPH_SOURCE,
-
-            // --- cy-9kzx SESSION SET ---
-            409 => Self::SESSION_SET_STMT,
-            410 => Self::SESSION_SET_GRAPH_VARIANT,
-            411 => Self::SESSION_SET_TIME_ZONE_VARIANT,
-            412 => Self::SESSION_SET_VALUE_VARIANT,
-            // --- end cy-9kzx ---
-
-            // --- cy-p1u5 EXISTS parser-only ---
-            413 => Self::EXISTS_SUBQUERY_EXPR,
-            414 => Self::GROUP_BY,
-            // --- end cy-p1u5 ---
-            // --- cy-z0x8 NULL_ORDERING ---
-            420 => Self::NULL_ORDERING,
-            // --- end cy-z0x8 ---
-            // --- cy-dwem truthValue ---
-            421 => Self::TRUTH_VALUE_PREDICATE,
-            // --- end cy-dwem ---
-            // --- cy-p3cl label-expression operators ---
-            415 => Self::LABEL_NEGATION_EXPR,
-            416 => Self::LABEL_CONJUNCTION_EXPR,
-            417 => Self::LABEL_DISJUNCTION_EXPR,
-            418 => Self::LABEL_WILDCARD_EXPR,
-            419 => Self::LABEL_PAREN_EXPR,
-            // --- end cy-p3cl ---
-            768 => Self::ERROR,
-            769 => Self::EOF,
-
-            _ => return None,
-        })
-    }
-
-    // ---------- partition predicates ----------
-    //
-    // These are the consumers' lens on the zones laid out above
-    // (spec §4.4). All are cheap range checks or `matches!` over a
-    // handful of variants, and all are `const fn` so callers can use
-    // them in const contexts (e.g. static tables).
-
-    /// Returns `true` for the trivia zone (whitespace and comments).
-    ///
-    /// ```
-    /// use cyrs_syntax::SyntaxKind;
-    /// assert!(SyntaxKind::WHITESPACE.is_trivia());
-    /// assert!(!SyntaxKind::IDENT.is_trivia());
-    /// ```
+    /// Whitespace and comments.
     #[must_use]
     pub const fn is_trivia(self) -> bool {
-        matches!(
-            self,
-            Self::WHITESPACE | Self::LINE_COMMENT | Self::BLOCK_COMMENT
-        )
+        (self as u16) <= Self::BLOCK_COMMENT as u16
     }
 
-    /// Returns `true` for the keyword zone (`MATCH_KW..=UNKNOWN_KW`).
-    ///
-    /// `UNKNOWN_KW` (slot 202, cy-dwem truthValue predicate) is the
-    /// current upper bound — it sits above cy-z0x8's `LAST_KW = 201`
-    /// (OFFSET + NULLS FIRST/LAST) which itself sits above cy-71t0's
-    /// `GROUP_KW = 197`.  Internal slots may be unassigned — `from_u16`
-    /// returns `None` for those gaps, so they never round-trip into a
-    /// keyword.
+    /// Keyword tokens. A word used as a name is [`SyntaxKind::IDENT`], even
+    /// if it is spelled like a keyword.
     #[must_use]
     pub const fn is_keyword(self) -> bool {
         let k = self as u16;
-        k >= Self::MATCH_KW as u16 && k <= Self::UNKNOWN_KW as u16
+        k >= Self::MATCH_KW as u16 && k < Self::SOURCE_FILE as u16
     }
 
-    /// Returns `true` for the punctuation zone (`L_PAREN..=AMP`).
+    /// Punctuation tokens.
     #[must_use]
     pub const fn is_punct(self) -> bool {
         let k = self as u16;
-        k >= Self::L_PAREN as u16 && k <= Self::AMP as u16
+        k >= Self::L_PAREN as u16 && k < Self::MATCH_KW as u16
     }
 
-    /// Returns `true` for literal-shaped tokens: numeric, string, boolean,
-    /// null, and parameter tokens (`$name` / `$0`).
+    /// Literal tokens, parameters included.
     #[must_use]
     pub const fn is_literal(self) -> bool {
-        matches!(
-            self,
-            Self::INT_LITERAL
-                | Self::FLOAT_LITERAL
-                | Self::STRING_LITERAL
-                | Self::BOOL_LITERAL
-                | Self::NULL_LITERAL
-                | Self::PARAM
-        )
+        let k = self as u16;
+        k >= Self::INT_LITERAL as u16 && k <= Self::BYTE_STRING_LITERAL as u16
     }
 
-    /// Returns `true` for composite syntax nodes (clauses, patterns,
-    /// expressions, etc. — every kind in `SOURCE_FILE..ERROR`).
+    /// Interior nodes.
     #[must_use]
     pub const fn is_node(self) -> bool {
         let k = self as u16;
         k >= Self::SOURCE_FILE as u16 && k < Self::ERROR as u16
     }
 
-    /// Returns `true` for any kind that is a token rather than a node or
-    /// meta sentinel. Equivalent to `!is_node() && !matches!(ERROR | EOF)`.
+    /// Tokens of any class.
     #[must_use]
     pub const fn is_token(self) -> bool {
         (self as u16) < Self::SOURCE_FILE as u16
     }
 }
 
+/// How a keyword interacts with names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeywordClass {
+    /// Reserved in both Cypher and GQL: always lexed as a keyword.
+    Reserved,
+    /// Reserved in GQL only. Usable as a name, so Cypher queries that use
+    /// `count`, `value` or `filter` as identifiers keep working.
+    Gql,
+    /// Reserved in neither language.
+    Soft,
+}
+
+use KeywordClass::{Gql, Reserved, Soft};
+
+/// Every keyword: spelling, kind, class.
+pub const KEYWORDS: &[(&str, SyntaxKind, KeywordClass)] = &[
+    ("MATCH", SyntaxKind::MATCH_KW, Reserved),
+    ("OPTIONAL", SyntaxKind::OPTIONAL_KW, Reserved),
+    ("WHERE", SyntaxKind::WHERE_KW, Reserved),
+    ("WITH", SyntaxKind::WITH_KW, Reserved),
+    ("RETURN", SyntaxKind::RETURN_KW, Reserved),
+    ("CREATE", SyntaxKind::CREATE_KW, Reserved),
+    ("MERGE", SyntaxKind::MERGE_KW, Soft),
+    ("DELETE", SyntaxKind::DELETE_KW, Reserved),
+    ("DETACH", SyntaxKind::DETACH_KW, Reserved),
+    ("SET", SyntaxKind::SET_KW, Reserved),
+    ("REMOVE", SyntaxKind::REMOVE_KW, Reserved),
+    ("UNWIND", SyntaxKind::UNWIND_KW, Soft),
+    ("CALL", SyntaxKind::CALL_KW, Reserved),
+    ("YIELD", SyntaxKind::YIELD_KW, Reserved),
+    ("ON", SyntaxKind::ON_KW, Soft),
+    ("AS", SyntaxKind::AS_KW, Reserved),
+    ("AND", SyntaxKind::AND_KW, Reserved),
+    ("OR", SyntaxKind::OR_KW, Reserved),
+    ("XOR", SyntaxKind::XOR_KW, Reserved),
+    ("NOT", SyntaxKind::NOT_KW, Reserved),
+    ("IN", SyntaxKind::IN_KW, Reserved),
+    ("IS", SyntaxKind::IS_KW, Reserved),
+    ("NULL", SyntaxKind::NULL_KW, Reserved),
+    ("TRUE", SyntaxKind::TRUE_KW, Reserved),
+    ("FALSE", SyntaxKind::FALSE_KW, Reserved),
+    ("CASE", SyntaxKind::CASE_KW, Reserved),
+    ("WHEN", SyntaxKind::WHEN_KW, Reserved),
+    ("THEN", SyntaxKind::THEN_KW, Reserved),
+    ("ELSE", SyntaxKind::ELSE_KW, Reserved),
+    ("END", SyntaxKind::END_KW, Reserved),
+    ("ORDER", SyntaxKind::ORDER_KW, Reserved),
+    ("BY", SyntaxKind::BY_KW, Reserved),
+    ("ASC", SyntaxKind::ASC_KW, Reserved),
+    ("ASCENDING", SyntaxKind::ASCENDING_KW, Reserved),
+    ("DESC", SyntaxKind::DESC_KW, Reserved),
+    ("DESCENDING", SyntaxKind::DESCENDING_KW, Reserved),
+    ("SKIP", SyntaxKind::SKIP_KW, Reserved),
+    ("LIMIT", SyntaxKind::LIMIT_KW, Reserved),
+    ("DISTINCT", SyntaxKind::DISTINCT_KW, Reserved),
+    ("UNION", SyntaxKind::UNION_KW, Reserved),
+    ("ALL", SyntaxKind::ALL_KW, Reserved),
+    ("STARTS", SyntaxKind::STARTS_KW, Soft),
+    ("ENDS", SyntaxKind::ENDS_KW, Soft),
+    ("CONTAINS", SyntaxKind::CONTAINS_KW, Soft),
+    ("DIV", SyntaxKind::DIV_KW, Soft),
+    ("MOD", SyntaxKind::MOD_KW, Gql),
+    ("COUNT", SyntaxKind::COUNT_KW, Gql),
+    ("EXISTS", SyntaxKind::EXISTS_KW, Gql),
+    ("SHORTESTPATH", SyntaxKind::SHORTESTPATH_KW, Soft),
+    ("ALLSHORTESTPATHS", SyntaxKind::ALLSHORTESTPATHS_KW, Soft),
+    ("ANY", SyntaxKind::ANY_KW, Gql),
+    ("NONE", SyntaxKind::NONE_KW, Soft),
+    ("SINGLE", SyntaxKind::SINGLE_KW, Soft),
+    ("INSERT", SyntaxKind::INSERT_KW, Gql),
+    ("FILTER", SyntaxKind::FILTER_KW, Gql),
+    ("EXCLUDE", SyntaxKind::EXCLUDE_KW, Soft),
+    ("SHORTEST", SyntaxKind::SHORTEST_KW, Soft),
+    ("TYPED", SyntaxKind::TYPED_KW, Gql),
+    ("REPEATABLE", SyntaxKind::REPEATABLE_KW, Soft),
+    ("ELEMENTS", SyntaxKind::ELEMENTS_KW, Soft),
+    ("DIFFERENT", SyntaxKind::DIFFERENT_KW, Soft),
+    ("EDGES", SyntaxKind::EDGES_KW, Soft),
+    ("GRAPH", SyntaxKind::GRAPH_KW, Soft),
+    ("SCHEMA", SyntaxKind::SCHEMA_KW, Gql),
+    ("COPY", SyntaxKind::COPY_KW, Gql),
+    ("OF", SyntaxKind::OF_KW, Gql),
+    ("NEXT", SyntaxKind::NEXT_KW, Gql),
+    ("SESSION", SyntaxKind::SESSION_KW, Gql),
+    ("ZONE", SyntaxKind::ZONE_KW, Soft),
+    ("GROUP", SyntaxKind::GROUP_KW, Gql),
+    ("OFFSET", SyntaxKind::OFFSET_KW, Gql),
+    ("NULLS", SyntaxKind::NULLS_KW, Gql),
+    ("FIRST", SyntaxKind::FIRST_KW, Soft),
+    ("LAST", SyntaxKind::LAST_KW, Soft),
+    ("UNKNOWN", SyntaxKind::UNKNOWN_KW, Gql),
+    ("BINDING", SyntaxKind::BINDING_KW, Soft),
+    ("BINDINGS", SyntaxKind::BINDINGS_KW, Soft),
+    ("TABLE", SyntaxKind::TABLE_KW, Soft),
+    ("PROPERTY", SyntaxKind::PROPERTY_KW, Soft),
+    ("ORDINALITY", SyntaxKind::ORDINALITY_KW, Soft),
+    ("TYPE", SyntaxKind::TYPE_KW, Soft),
+    ("TRANSACTION", SyntaxKind::TRANSACTION_KW, Soft),
+    ("READ", SyntaxKind::READ_KW, Soft),
+    ("WRITE", SyntaxKind::WRITE_KW, Soft),
+    ("ONLY", SyntaxKind::ONLY_KW, Soft),
+    ("KEEP", SyntaxKind::KEEP_KW, Soft),
+    ("WALK", SyntaxKind::WALK_KW, Soft),
+    ("TRAIL", SyntaxKind::TRAIL_KW, Soft),
+    ("SIMPLE", SyntaxKind::SIMPLE_KW, Soft),
+    ("ACYCLIC", SyntaxKind::ACYCLIC_KW, Soft),
+    ("GROUPS", SyntaxKind::GROUPS_KW, Soft),
+    ("EDGE", SyntaxKind::EDGE_KW, Soft),
+    ("RELATIONSHIP", SyntaxKind::RELATIONSHIP_KW, Soft),
+    ("RELATIONSHIPS", SyntaxKind::RELATIONSHIPS_KW, Soft),
+    ("ELEMENT", SyntaxKind::ELEMENT_KW, Soft),
+    ("NODE", SyntaxKind::NODE_KW, Soft),
+    ("VERTEX", SyntaxKind::VERTEX_KW, Soft),
+    ("DIRECTED", SyntaxKind::DIRECTED_KW, Soft),
+    ("UNDIRECTED", SyntaxKind::UNDIRECTED_KW, Soft),
+    ("CONNECTING", SyntaxKind::CONNECTING_KW, Soft),
+    ("TO", SyntaxKind::TO_KW, Soft),
+    ("LABEL", SyntaxKind::LABEL_KW, Soft),
+    ("LABELS", SyntaxKind::LABELS_KW, Soft),
+    ("LABELED", SyntaxKind::LABELED_KW, Soft),
+    ("SOURCE", SyntaxKind::SOURCE_KW, Soft),
+    ("DESTINATION", SyntaxKind::DESTINATION_KW, Soft),
+    ("NORMALIZED", SyntaxKind::NORMALIZED_KW, Soft),
+    ("NFC", SyntaxKind::NFC_KW, Soft),
+    ("NFD", SyntaxKind::NFD_KW, Soft),
+    ("NFKC", SyntaxKind::NFKC_KW, Soft),
+    ("NFKD", SyntaxKind::NFKD_KW, Soft),
+    ("WITHOUT", SyntaxKind::WITHOUT_KW, Soft),
+    ("SELECT", SyntaxKind::SELECT_KW, Gql),
+    ("FROM", SyntaxKind::FROM_KW, Gql),
+    ("HAVING", SyntaxKind::HAVING_KW, Gql),
+    ("LET", SyntaxKind::LET_KW, Gql),
+    ("FOR", SyntaxKind::FOR_KW, Gql),
+    ("USE", SyntaxKind::USE_KW, Gql),
+    ("FINISH", SyntaxKind::FINISH_KW, Gql),
+    ("DROP", SyntaxKind::DROP_KW, Gql),
+    ("EXCEPT", SyntaxKind::EXCEPT_KW, Gql),
+    ("INTERSECT", SyntaxKind::INTERSECT_KW, Gql),
+    ("OTHERWISE", SyntaxKind::OTHERWISE_KW, Gql),
+    ("NODETACH", SyntaxKind::NODETACH_KW, Gql),
+    ("VALUE", SyntaxKind::VALUE_KW, Gql),
+    ("AT", SyntaxKind::AT_KW, Gql),
+    ("HOME_SCHEMA", SyntaxKind::HOME_SCHEMA_KW, Gql),
+    ("CURRENT_SCHEMA", SyntaxKind::CURRENT_SCHEMA_KW, Gql),
+    ("HOME_GRAPH", SyntaxKind::HOME_GRAPH_KW, Gql),
+    (
+        "HOME_PROPERTY_GRAPH",
+        SyntaxKind::HOME_PROPERTY_GRAPH_KW,
+        Gql,
+    ),
+    ("CURRENT_GRAPH", SyntaxKind::CURRENT_GRAPH_KW, Gql),
+    (
+        "CURRENT_PROPERTY_GRAPH",
+        SyntaxKind::CURRENT_PROPERTY_GRAPH_KW,
+        Gql,
+    ),
+    ("VARIABLE", SyntaxKind::VARIABLE_KW, Gql),
+    ("IF", SyntaxKind::IF_KW, Gql),
+    ("REPLACE", SyntaxKind::REPLACE_KW, Gql),
+    ("LIKE", SyntaxKind::LIKE_KW, Gql),
+    ("START", SyntaxKind::START_KW, Gql),
+    ("COMMIT", SyntaxKind::COMMIT_KW, Gql),
+    ("ROLLBACK", SyntaxKind::ROLLBACK_KW, Gql),
+    ("RESET", SyntaxKind::RESET_KW, Gql),
+    ("CLOSE", SyntaxKind::CLOSE_KW, Gql),
+    ("PARAMETER", SyntaxKind::PARAMETER_KW, Gql),
+    ("PARAMETERS", SyntaxKind::PARAMETERS_KW, Gql),
+    ("CHARACTERISTICS", SyntaxKind::CHARACTERISTICS_KW, Gql),
+    ("TIME", SyntaxKind::TIME_KW, Gql),
+    ("PATH", SyntaxKind::PATH_KW, Gql),
+    ("PATHS", SyntaxKind::PATHS_KW, Gql),
+    ("IMPLIES", SyntaxKind::IMPLIES_KW, Gql),
+    ("LIST", SyntaxKind::LIST_KW, Gql),
+    ("ARRAY", SyntaxKind::ARRAY_KW, Gql),
+    ("RECORD", SyntaxKind::RECORD_KW, Gql),
+    ("CAST", SyntaxKind::CAST_KW, Gql),
+    ("LEADING", SyntaxKind::LEADING_KW, Gql),
+    ("TRAILING", SyntaxKind::TRAILING_KW, Gql),
+    ("BOTH", SyntaxKind::BOTH_KW, Gql),
+    ("TRIM", SyntaxKind::TRIM_KW, Gql),
+    ("DATE", SyntaxKind::DATE_KW, Gql),
+    ("DATETIME", SyntaxKind::DATETIME_KW, Gql),
+    ("TIMESTAMP", SyntaxKind::TIMESTAMP_KW, Gql),
+    ("DURATION", SyntaxKind::DURATION_KW, Gql),
+    ("DURATION_BETWEEN", SyntaxKind::DURATION_BETWEEN_KW, Gql),
+    ("DAY", SyntaxKind::DAY_KW, Gql),
+    ("YEAR", SyntaxKind::YEAR_KW, Gql),
+    ("MONTH", SyntaxKind::MONTH_KW, Gql),
+    ("SECOND", SyntaxKind::SECOND_KW, Gql),
+    ("LOCAL", SyntaxKind::LOCAL_KW, Gql),
+    ("ZONED", SyntaxKind::ZONED_KW, Gql),
+    ("PRECISION", SyntaxKind::PRECISION_KW, Gql),
+    ("SMALL", SyntaxKind::SMALL_KW, Gql),
+    ("BIG", SyntaxKind::BIG_KW, Gql),
+    ("SIGNED", SyntaxKind::SIGNED_KW, Gql),
+    ("UNSIGNED", SyntaxKind::UNSIGNED_KW, Gql),
+    ("NOTHING", SyntaxKind::NOTHING_KW, Gql),
+    ("INTEGER", SyntaxKind::INTEGER_KW, Gql),
+    ("DOUBLE", SyntaxKind::DOUBLE_KW, Gql),
+];
+
+const SLOTS: usize = 1024;
+const LONGEST_KEYWORD: usize = 22;
+const EMPTY: u16 = u16::MAX;
+
+/// Open-addressed hash table from uppercased spelling to `KEYWORDS` index.
+static KEYWORD_TABLE: [u16; SLOTS] = {
+    let mut table = [EMPTY; SLOTS];
+    let mut i = 0;
+    while i < KEYWORDS.len() {
+        let word = KEYWORDS[i].0.as_bytes();
+        assert!(word.len() <= LONGEST_KEYWORD);
+        let mut slot = keyword_hash(word);
+        while table[slot] != EMPTY {
+            slot = (slot + 1) % SLOTS;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            table[slot] = i as u16;
+        }
+        i += 1;
+    }
+    table
+};
+
+/// FNV-1a over ASCII-uppercased bytes.
+const fn keyword_hash(word: &[u8]) -> usize {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < word.len() {
+        hash = (hash ^ word[i].to_ascii_uppercase() as u32).wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    ((hash ^ (hash >> 15)) as usize) % SLOTS
+}
+
+/// Look a word up case-insensitively.
+#[must_use]
+pub fn keyword(word: &str) -> Option<(SyntaxKind, KeywordClass)> {
+    if word.len() > LONGEST_KEYWORD {
+        return None;
+    }
+    let mut slot = keyword_hash(word.as_bytes());
+    while KEYWORD_TABLE[slot] != EMPTY {
+        let (text, kind, class) = KEYWORDS[KEYWORD_TABLE[slot] as usize];
+        if text.eq_ignore_ascii_case(word) {
+            return Some((kind, class));
+        }
+        slot = (slot + 1) % SLOTS;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::SyntaxKind;
+    use super::{KEYWORDS, SyntaxKind, keyword};
 
-    /// Every kind defined in the enum must round-trip through `from_u16`.
-    /// This is the canonical regression test for the grammar table.
     #[test]
-    fn round_trip_known_kinds() {
-        let known = [
-            SyntaxKind::WHITESPACE,
-            SyntaxKind::IDENT,
-            SyntaxKind::MATCH_KW,
-            SyntaxKind::ALLSHORTESTPATHS_KW,
-            SyntaxKind::ANY_KW,
-            SyntaxKind::NONE_KW,
-            SyntaxKind::SINGLE_KW,
-            SyntaxKind::SOURCE_FILE,
-            SyntaxKind::LIST_PREDICATE_EXPR,
-            SyntaxKind::SHORTEST_PATH_PATTERN,
-            SyntaxKind::OPTIONAL_CALL_CLAUSE,
-            SyntaxKind::REPEATABLE_KW,
-            SyntaxKind::ELEMENTS_KW,
-            SyntaxKind::DIFFERENT_KW,
-            SyntaxKind::EDGES_KW,
-            SyntaxKind::PATH_MODE,
-            // cy-rgqg catalog DDL spot-checks.
-            SyntaxKind::GRAPH_KW,
-            SyntaxKind::SCHEMA_KW,
-            SyntaxKind::NEXT_KW,
-            SyntaxKind::CATALOG_CREATE_GRAPH_STMT,
-            SyntaxKind::CATALOG_CREATE_SCHEMA_STMT,
-            SyntaxKind::GRAPH_TYPE_REF,
-            SyntaxKind::EXISTS_SUBQUERY_EXPR,
-            SyntaxKind::GROUP_KW,
-            SyntaxKind::GROUP_BY,
-            // cy-z0x8 OFFSET + NULLS FIRST/LAST spot-checks.
-            SyntaxKind::OFFSET_KW,
-            SyntaxKind::NULLS_KW,
-            SyntaxKind::FIRST_KW,
-            SyntaxKind::LAST_KW,
-            SyntaxKind::NULL_ORDERING,
-            // cy-dwem truthValue spot-checks.
-            SyntaxKind::UNKNOWN_KW,
-            SyntaxKind::TRUTH_VALUE_PREDICATE,
-            SyntaxKind::LABEL_NEGATION_EXPR,
-            SyntaxKind::LABEL_CONJUNCTION_EXPR,
-            SyntaxKind::LABEL_DISJUNCTION_EXPR,
-            SyntaxKind::LABEL_WILDCARD_EXPR,
-            SyntaxKind::LABEL_PAREN_EXPR,
-            SyntaxKind::ERROR,
-            SyntaxKind::EOF,
-        ];
-        for kind in known {
-            let round = SyntaxKind::from_u16(kind as u16);
-            assert_eq!(round, Some(kind), "round-trip failed for {kind:?}");
+    fn every_kind_round_trips() {
+        for &kind in SyntaxKind::ALL {
+            assert_eq!(SyntaxKind::from_u16(kind as u16), Some(kind));
         }
+        assert_eq!(SyntaxKind::from_u16(u16::MAX), None);
     }
 
     #[test]
     fn partitions_are_disjoint() {
-        assert!(SyntaxKind::WHITESPACE.is_trivia());
-        assert!(!SyntaxKind::WHITESPACE.is_keyword());
-        assert!(SyntaxKind::MATCH_KW.is_keyword());
-        assert!(!SyntaxKind::MATCH_KW.is_punct());
-        assert!(SyntaxKind::L_PAREN.is_punct());
-        assert!(SyntaxKind::SOURCE_FILE.is_node());
-        assert!(!SyntaxKind::SOURCE_FILE.is_token());
-        // cy-q2g: the four GQL path-mode keywords land inside the
-        // keyword zone even with slots 184..=185 reserved for parallel
-        // beads (`is_keyword` is a range check; the gap slots have no
-        // enum variant so they cannot exist as values).
-        assert!(SyntaxKind::REPEATABLE_KW.is_keyword());
-        assert!(SyntaxKind::ELEMENTS_KW.is_keyword());
-        assert!(SyntaxKind::DIFFERENT_KW.is_keyword());
-        assert!(SyntaxKind::EDGES_KW.is_keyword());
-        assert!(SyntaxKind::PATH_MODE.is_node());
-        // cy-rgqg: catalog DDL keywords / nodes.
-        assert!(SyntaxKind::GRAPH_KW.is_keyword());
-        assert!(SyntaxKind::SCHEMA_KW.is_keyword());
-        assert!(SyntaxKind::NEXT_KW.is_keyword());
-        assert!(SyntaxKind::CATALOG_CREATE_GRAPH_STMT.is_node());
-        assert!(SyntaxKind::CATALOG_CREATE_SCHEMA_STMT.is_node());
-        assert!(SyntaxKind::GRAPH_SOURCE.is_node());
+        for &kind in SyntaxKind::ALL {
+            let classes = [
+                kind.is_trivia(),
+                kind.is_keyword(),
+                kind.is_punct(),
+                kind.is_literal(),
+                kind.is_node(),
+            ];
+            assert!(classes.iter().filter(|c| **c).count() <= 1, "{kind:?}");
+            assert_eq!(
+                kind.is_token(),
+                !kind.is_node() && (kind as u16) < SyntaxKind::ERROR as u16
+            );
+        }
+    }
+
+    #[test]
+    fn keywords_match_case_insensitively() {
+        for &(text, kind, class) in KEYWORDS {
+            assert_eq!(keyword(text), Some((kind, class)));
+            assert_eq!(keyword(&text.to_lowercase()), Some((kind, class)));
+        }
+        assert_eq!(keyword("matching"), None);
     }
 }

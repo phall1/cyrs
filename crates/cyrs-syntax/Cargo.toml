@@ -14,10 +14,7 @@ description  = "Lossless CST and recovering parser for Cypher / GQL (spec 0001 Â
 
 [dependencies]
 rowan      = { workspace = true }
-logos      = { workspace = true }
-smol_str   = { workspace = true }
 text-size  = { workspace = true }
-drop_bomb  = { workspace = true }
 thiserror  = { workspace = true }
 serde      = { workspace = true, optional = true }
 
@@ -25,13 +22,7 @@ serde      = { workspace = true, optional = true }
 name = "cyrs_syntax"
 
 [features]
-default     = ["incremental"]
-# cy-zv0: A/B flag for the incremental-reparse smart path. Defaulted on.
-# Disabling forces the whole-file reparse fallback in `edit::incremental_reparse`.
-# Consumers can flip this in CI to pin the old behaviour while the smart
-# path is being validated.
-incremental = []
-serde       = ["dep:serde", "smol_str/serde", "text-size/serde"]
+serde       = ["dep:serde", "text-size/serde"]
 
 [dev-dependencies]
 expect-test       = { workspace = true }

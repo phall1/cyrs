@@ -12,7 +12,7 @@
 //! Tags covered: @MATCH, @OPTIONAL-MATCH, @WHERE, @RETURN, @WITH, @UNWIND,
 //! @CREATE, @MERGE, @SET, @REMOVE, @DELETE, @EXPRESSIONS, @AGGREGATIONS,
 //! @STRINGS, @LISTS, @MAPS, @PATTERNS, @NULL  (v1 supported)
-//! @CALL-SUBQUERY, @LOAD-CSV  (must emit a parse error)
+//! @LOAD-CSV  (must emit a parse error)
 //! @M23                       (embedder M23 curated subset, bead cy-emb6)
 //!
 //! The full vendored upstream TCK is exercised by a separate test gated

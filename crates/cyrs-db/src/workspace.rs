@@ -62,7 +62,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use cyrs_schema::SchemaProvider;
-use cyrs_syntax::{TextEdit, incremental_reparse};
+use cyrs_syntax::TextEdit;
 
 use crate::inputs::{AnalysisOptions, FileOptions, WorkspaceInputs};
 use crate::options::DatabaseOptions;
@@ -426,59 +426,17 @@ impl Database {
         Ok(())
     }
 
-    /// Apply a single-range text edit to an already-open file (cy-zv0, spec §11).
+    /// Apply a single-range text edit to an already-open file (spec §11).
     ///
-    /// This is the incremental-edit entry point that `textDocument/didChange`
-    /// and agent edit flows should prefer over [`update_file`] when only a
-    /// byte range changed. The API is shaped so that a future sub-tree
-    /// reparse (see `cyrs_syntax::edit::incremental_reparse`) can plug in
-    /// underneath without breaking callers.
-    ///
-    /// # Current implementation
-    ///
-    /// Today the underlying [`incremental_reparse`] is a whole-file reparse
-    /// fallback, so the cache-invalidation behaviour is identical to
-    /// `update_file`. The observable difference is:
-    ///
-    /// - Callers pass a [`TextEdit`] value (range + replacement) instead of
-    ///   re-materialising the full source, so they don't pay an extra
-    ///   `String` allocation for the unchanged prefix / suffix.
-    /// - The edit is applied to the current source held by Salsa, not to a
-    ///   caller-managed copy, so there is no opportunity for the caller's
-    ///   local mirror to drift out of sync.
-    ///
-    /// Once the smart path lands (tracked as a follow-up bead to cy-zv0),
-    /// `edit_file` will become strictly sub-linear in file size for small
-    /// edits. Callers do not need to change.
+    /// The edit applies to the source held by the database, so a caller's
+    /// own copy of the text cannot drift from it.
     ///
     /// Returns `Err(UnknownFileId)` if `id` is not currently open.
-    ///
-    /// [`update_file`]: Database::update_file
     pub fn edit_file(&mut self, id: FileId, edit: &TextEdit) -> Result<(), UnknownFileId> {
         let record = self.files.get(&id).ok_or(UnknownFileId(id))?;
         let sf = record.source_file;
-
-        // Pull the current tree from Salsa so `incremental_reparse` gets a
-        // real `SyntaxNode` to dispatch on.  Calling parse_cst here warms
-        // the memo and pins the `Arc<Parse>` that the sub-tree splicer
-        // (cy-li5) reuses on the smart path.
-        let parse_out = parse_cst(&self.inner, sf);
-        let old_tree = parse_out.parse().syntax();
-
-        // Dispatch through the edit crate.  On the smart path this returns
-        // a green-spliced `Parse` whose tree shares structure with the old
-        // one; on the fallback path it is a whole-file reparse.  Either
-        // way the resulting source text is canonical.
-        let new_parse = incremental_reparse(&old_tree, edit);
-        let new_source = new_parse.syntax().to_string();
-
-        // cy-li6: publish the freshly-computed `Parse` to Salsa as the
-        // memoised `parse_cst` result for the next revision.  Without this
-        // wiring the bench would re-parse `new_source` from scratch on the
-        // next `analyse_file`, defeating the smart-path savings.
-        let new_parse_out = crate::ParseOutput::new(new_parse);
-        self.inner
-            .set_source_with_parse(sf, new_source, new_parse_out);
+        let source = edit.apply(sf.source(&self.inner));
+        self.inner.set_source(sf, source);
         Ok(())
     }
 
@@ -772,92 +730,6 @@ mod tests {
             !Arc::ptr_eq(&before.0, &after.0),
             "edit_file must bump the Salsa revision → new Arc"
         );
-    }
-
-    /// cy-li6: after `edit_file`, the next `parse_cst` query must return the
-    /// same `Arc<Parse>` that `incremental_reparse` produced — i.e. the
-    /// precomputed Parse is published to Salsa instead of being reparsed.
-    #[test]
-    fn edit_file_publishes_precomputed_parse_to_salsa() {
-        use cyrs_syntax::{TextEdit, TextRange, TextSize};
-
-        let mut db = Database::new();
-        let id = db.open_file(
-            Path::new("e.cyp"),
-            "RETURN 1".into(),
-            DialectMode::GqlAligned,
-        );
-        // Warm parse_cst so the SourceFile input exists in Salsa storage.
-        let _ = db.parse_cst(id).unwrap();
-
-        // Apply an edit. The smart path inside `edit_file` will splice a
-        // sub-tree and publish the resulting Parse via the cy-li6
-        // `precomputed_parse` input slot.
-        let edit = TextEdit::replace(TextRange::new(TextSize::new(7), TextSize::new(8)), "42");
-        db.edit_file(id, &edit).unwrap();
-
-        // Read the published hint directly from Salsa.
-        let sf = db.source_file(id).unwrap();
-        let hint = sf
-            .precomputed_parse(&db.inner)
-            .as_ref()
-            .expect("edit_file must publish a precomputed Parse to the SourceFile input")
-            .clone();
-
-        // The next parse_cst call must return that exact Arc — proving
-        // the Salsa-tracked query short-circuited on the hint instead of
-        // re-parsing the source string.
-        let after = db.parse_cst(id).unwrap();
-        assert!(
-            Arc::ptr_eq(&hint.0, &after.0),
-            "parse_cst after edit_file must return the precomputed Parse Arc, \
-             not a freshly re-parsed one"
-        );
-
-        // And a second parse_cst call must hit Salsa's memo (same Arc).
-        let after2 = db.parse_cst(id).unwrap();
-        assert!(
-            Arc::ptr_eq(&after.0, &after2.0),
-            "parse_cst memo must be stable across subsequent queries"
-        );
-
-        // Source text is the post-edit canonical text.
-        assert_eq!(after.parse().syntax().to_string(), "RETURN 42");
-    }
-
-    /// cy-li6: a non-incremental `update_file` must clear any stale
-    /// precomputed Parse so the next `parse_cst` re-parses fresh source.
-    #[test]
-    fn update_file_clears_precomputed_parse_hint() {
-        use cyrs_syntax::{TextEdit, TextRange, TextSize};
-
-        let mut db = Database::new();
-        let id = db.open_file(
-            Path::new("e.cyp"),
-            "RETURN 1".into(),
-            DialectMode::GqlAligned,
-        );
-        let _ = db.parse_cst(id).unwrap();
-
-        // Seed the hint via edit_file.
-        let edit = TextEdit::replace(TextRange::new(TextSize::new(7), TextSize::new(8)), "42");
-        db.edit_file(id, &edit).unwrap();
-
-        let sf = db.source_file(id).unwrap();
-        assert!(
-            sf.precomputed_parse(&db.inner).is_some(),
-            "edit_file must seed the precomputed_parse hint"
-        );
-
-        // Full source replacement must clear the stale hint.
-        db.update_file(id, "RETURN 99".into()).unwrap();
-        assert!(
-            sf.precomputed_parse(&db.inner).is_none(),
-            "update_file must clear the stale precomputed_parse hint"
-        );
-
-        let after = db.parse_cst(id).unwrap();
-        assert_eq!(after.parse().syntax().to_string(), "RETURN 99");
     }
 
     #[test]

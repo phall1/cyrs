@@ -41,6 +41,8 @@
 #![forbid(unsafe_code)]
 #![doc(html_root_url = "https://docs.rs/cyrs-tck/0.0.1")]
 
+pub mod reference;
+
 /// Per-scenario expected outcome (spec §17.5, bead cy-p5q).
 ///
 /// Replaces the old per-tag `Expected::Green | Red` enum.  Each
@@ -90,11 +92,9 @@ pub fn v1_tags() -> &'static [&'static str] {
         "@MAPS",
         "@PATTERNS",
         "@NULL",
-        // v1 "red" tags — scenarios carrying these must be rejected.
-        // Represented alongside the accept-tags; per-scenario
-        // `Expected::Error` selects the outcome.
         "@CALL-SUBQUERY",
         "@EXISTS-SUBQUERY",
+        // Not part of openCypher or GQL: must be rejected.
         "@LOAD-CSV",
     ]
 }

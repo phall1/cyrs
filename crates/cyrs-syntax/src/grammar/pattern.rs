@@ -1,580 +1,657 @@
-//! Pattern productions — nodes, fixed-length relationships, labels,
-//! property maps. Spec `cypher.ungrammar` `Pattern` / `NodePattern` /
-//! `RelPattern` / `LabelExpr` / `PropertyMap`.
-//!
-//! # cy-nom scope
-//! - `NodePattern = '(' IDENT? LabelList? PropertyMap? ')'`
-//! - `RelPattern` supports the three arrow shapes `-[]-`, `-[]->`,
-//!   `<-[]-`, chained to extend a path.
-//! - Label lists: `(':' IDENT)+`.
-//! - Property-map values are full `Expr`s.
-//!
-//! Deferred (each tagged with `cy-nom: v1 scope — ...` at its stub):
-//! variable-length rels (`*m..n`), path binders (`p = <path>`), pipe-
-//! disjunction rel-type expressions, shortestPath / allShortestPaths
-//! patterns, pattern predicates in expression position.
+//! Graph patterns (spec 0001 §4.3; GQL §16.3-16.12).
 
-use crate::SyntaxKind;
-use crate::parser::{Parser, syntax_codes as sc};
+use crate::SyntaxKind::{self, *};
+use crate::parser::{CompletedMarker, Parser, syntax_codes as sc};
 
+use super::clause;
 use super::expression;
 
-/// `Pattern (',' Pattern)*`
-pub(crate) fn pattern_list(p: &mut Parser<'_>) {
-    pattern(p);
-    while p.at(SyntaxKind::COMMA) {
-        p.bump(SyntaxKind::COMMA);
-        pattern(p);
-    }
+/// Where a pattern appears; decides how much of the syntax applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PatternContext {
+    /// `MATCH` and `EXISTS`: everything.
+    Match,
+    /// `CREATE`, `INSERT`, `MERGE`: alternating nodes and edges.
+    Write,
+    /// Inside an expression, where a trailing `*` or `+` is arithmetic.
+    Expression,
 }
 
-/// `Pattern = (bind:NameDef '=')? PathPattern` — spec ungrammar `Pattern`.
-///
-/// A leading `IDENT =` binds the path expression to the named variable
-/// (`p = (a)-[]->(b)`). The `NAMED_PATTERN_PART` wrapper surrounds the
-/// inner `PATTERN_PART`; without the binder we emit only the
-/// `PATTERN_PART`, matching the previous cy-nom shape so existing AST
-/// consumers don't see gratuitous wrappers.
-pub(crate) fn pattern(p: &mut Parser<'_>) {
+/// `(name '=')? prefix? path`
+pub(crate) fn pattern(p: &mut Parser<'_>, cx: PatternContext) {
     let m = p.start();
-    if is_path_binder(p) {
-        let bind = p.start();
-        name_binder(p);
-        p.bump(SyntaxKind::EQ);
-        // GQL path selector (cy-3mq, ISO/IEC 39075:2024 §10.4.2).
-        // After the binder's `=`, optionally consume one of:
-        //   `ANY SHORTEST` | `ALL SHORTEST` | `SHORTEST <int>`
-        // before the path pattern itself.
-        if at_path_selector(p) {
-            path_selector(p);
+    let named = p.at_name() && p.nth(1) == EQ;
+    let bind = p.start();
+    if named {
+        p.name(sc::EXPECTED_IDENT, "expected identifier");
+        p.bump(EQ);
+    }
+    if cx == PatternContext::Match {
+        path_prefix(p);
+    }
+    path(p, cx);
+    if named {
+        bind.complete(p, NAMED_PATTERN_PART);
+    } else {
+        bind.abandon(p);
+    }
+    m.complete(p, PATTERN);
+}
+
+/// Whether a pattern can begin `n` tokens ahead.
+pub(crate) fn nth_pattern_start(p: &Parser<'_>, n: usize) -> bool {
+    nth_path_start(p, n)
+        || (p.nth_name(n) && p.nth(n + 1) == EQ)
+        || (nth_path_prefix(p, n) && !matches!(p.nth(n + 1), DOT | L_BRACK | MATCH_KW))
+        || matches!(p.nth(n), SHORTESTPATH_KW | ALLSHORTESTPATHS_KW)
+}
+
+fn nth_path_prefix(p: &Parser<'_>, n: usize) -> bool {
+    matches!(
+        p.nth(n),
+        WALK_KW | TRAIL_KW | SIMPLE_KW | ACYCLIC_KW | ALL_KW | ANY_KW | SHORTEST_KW
+    )
+}
+
+/// Path mode or search prefix (GQL §16.6). Returns whether one was present.
+pub(crate) fn path_prefix(p: &mut Parser<'_>) -> bool {
+    if p.nth(1) == EQ || !nth_path_prefix(p, 0) {
+        return false;
+    }
+    let m = p.start();
+    let counted = match p.current() {
+        ALL_KW => {
+            p.bump(ALL_KW);
+            p.eat(SHORTEST_KW);
+            false
         }
-        path_pattern(p);
-        bind.complete(p, SyntaxKind::NAMED_PATTERN_PART);
-    } else {
-        path_pattern(p);
+        ANY_KW => {
+            p.bump(ANY_KW);
+            !p.eat(SHORTEST_KW)
+        }
+        _ => p.eat(SHORTEST_KW),
+    };
+    if counted && matches!(p.current(), INT_LITERAL | PARAM) {
+        p.bump_keyword();
     }
-    m.complete(p, SyntaxKind::PATTERN);
+    if matches!(p.current(), WALK_KW | TRAIL_KW | SIMPLE_KW | ACYCLIC_KW) {
+        p.bump_keyword();
+    }
+    if matches!(p.current(), PATH_KW | PATHS_KW) {
+        p.bump_keyword();
+    }
+    if matches!(p.current(), GROUP_KW | GROUPS_KW) {
+        p.bump_keyword();
+    }
+    m.complete(p, PATH_SELECTOR);
+    true
 }
 
-/// Path-selector lookahead — true at `ANY SHORTEST`, `ALL SHORTEST`, or
-/// `SHORTEST k`.  Used by `pattern` after binder `=`.
-fn at_path_selector(p: &mut Parser<'_>) -> bool {
-    if p.at(SyntaxKind::SHORTEST_KW) {
-        return true;
-    }
-    if (p.at(SyntaxKind::ANY_KW) || p.at(SyntaxKind::ALL_KW)) && p.nth(1) == SyntaxKind::SHORTEST_KW
-    {
-        return true;
-    }
-    false
-}
-
-/// Parse a GQL path selector (cy-3mq, ISO/IEC 39075:2024 §10.4.2):
-///   `ANY SHORTEST` | `ALL SHORTEST` | `SHORTEST INT_LITERAL`.
-/// Wraps in a `PATH_SELECTOR` node whose first keyword child is the
-/// discriminant. No dedicated diag code: a malformed selector (e.g.
-/// `SHORTEST <non-int>`) leaves the trailing tokens to be picked up by
-/// the path-pattern parser.
-fn path_selector(p: &mut Parser<'_>) {
-    let m = p.start();
-    if p.at(SyntaxKind::ANY_KW) || p.at(SyntaxKind::ALL_KW) {
-        p.bump_any();
-        // SHORTEST_KW guaranteed by at_path_selector.
-        let _ = p.eat(SyntaxKind::SHORTEST_KW);
-    } else {
-        // SHORTEST_KW; optional INT_LITERAL for `SHORTEST k`.
-        p.bump(SyntaxKind::SHORTEST_KW);
-        let _ = p.eat(SyntaxKind::INT_LITERAL);
-    }
-    m.complete(p, SyntaxKind::PATH_SELECTOR);
-}
-
-/// A path binder is a name (`IDENT`, or a soft keyword such as `last`)
-/// followed by `'='` before an `L_PAREN` — the `=` disambiguates from a
-/// bare node pattern or a following clause. We require the `=` token to
-/// sit between two valid positions, so one-token lookahead suffices.
-fn is_path_binder(p: &mut Parser<'_>) -> bool {
-    p.at_name_like() && p.nth(1) == SyntaxKind::EQ
-}
-
-/// `PathPattern = ShortestPathPattern | NodePattern (RelPattern NodePattern)*`
-///
-/// Spec ungrammar `PathPattern` / `ShortestPathPattern`. The leading
-/// `shortestPath` / `allShortestPaths` keyword (lexed as
-/// `SHORTESTPATH_KW` / `ALLSHORTESTPATHS_KW` per spec §6.4 / §19 row
-/// "shortest-path") switches the parser into the shortest-path arm,
-/// which wraps an inner path pattern in a single dedicated
-/// `SHORTEST_PATH_PATTERN` node. The discriminant between the two
-/// surface forms is the first keyword child token, mirroring the
-/// `LIST_PREDICATE_EXPR` discriminant convention.
-fn path_pattern(p: &mut Parser<'_>) {
-    if p.at(SyntaxKind::SHORTESTPATH_KW) || p.at(SyntaxKind::ALLSHORTESTPATHS_KW) {
-        shortest_path_pattern(p);
-        return;
+/// Terms joined by `|` or `|+|` (GQL §16.7).
+fn path(p: &mut Parser<'_>, cx: PatternContext) {
+    if matches!(p.current(), SHORTESTPATH_KW | ALLSHORTESTPATHS_KW) && p.nth(1) == L_PAREN {
+        return shortest_path_function(p, cx);
     }
     let m = p.start();
-    if !p.at(SyntaxKind::L_PAREN) {
-        p.error_code(
+    let term = p.start();
+    path_term(p, cx);
+    let union = p.at(PIPE) && !p.no_pipe;
+    if cx == PatternContext::Match && (union || p.at(MULTISET_ALT)) {
+        let first = term.complete(p, PATH_TERM);
+        let alternation = first.precede(p);
+        while (p.at(PIPE) && !p.no_pipe) || p.at(MULTISET_ALT) {
+            p.bump_keyword();
+            let term = p.start();
+            path_term(p, cx);
+            term.complete(p, PATH_TERM);
+        }
+        alternation.complete(p, PATH_ALTERNATION);
+    } else {
+        term.abandon(p);
+    }
+    m.complete(p, PATTERN_PART);
+}
+
+/// Cypher's `shortestPath(…)` and `allShortestPaths(…)`.
+fn shortest_path_function(p: &mut Parser<'_>, cx: PatternContext) {
+    let m = p.start();
+    p.bump_keyword();
+    p.bump(L_PAREN);
+    if p.at(L_PAREN) {
+        p.bracketed(|p| path(p, cx));
+    } else {
+        p.error(
             sc::EXPECTED_LPAREN_NODE,
             "expected '(' to start a node pattern",
         );
-        m.complete(p, SyntaxKind::PATTERN_PART);
+    }
+    p.expect(
+        R_PAREN,
+        sc::EXPECTED_RPAREN_SHORTEST_PATH,
+        "expected ')' to close `shortestPath` / `allShortestPaths`",
+    );
+    m.complete(p, SHORTEST_PATH_PATTERN);
+}
+
+fn path_term(p: &mut Parser<'_>, cx: PatternContext) {
+    if cx != PatternContext::Match {
+        return alternating_path(p, cx);
+    }
+    let before = p.position();
+    loop {
+        if p.at(L_PAREN) {
+            if at_parenthesized_path(p) {
+                parenthesized_path(p, cx);
+            } else {
+                node(p, cx);
+            }
+        } else if nth_edge(p, 0) {
+            edge(p, cx);
+        } else {
+            break;
+        }
+    }
+    if p.position() == before {
+        p.error(
+            sc::EXPECTED_LPAREN_NODE,
+            "expected '(' to start a node pattern",
+        );
+    }
+}
+
+/// `node (edge node)*`
+fn alternating_path(p: &mut Parser<'_>, cx: PatternContext) {
+    if !p.at(L_PAREN) {
+        p.error(
+            sc::EXPECTED_LPAREN_NODE,
+            "expected '(' to start a node pattern",
+        );
         return;
     }
-    node_pattern(p);
-    while at_rel_start(p) {
-        rel_pattern(p);
-        if p.at(SyntaxKind::L_PAREN) {
-            node_pattern(p);
-        } else {
-            p.error_code(
+    node(p, cx);
+    while nth_edge(p, 0) && (cx == PatternContext::Write || edge_follows(p, 0)) {
+        edge(p, cx);
+        if !p.at(L_PAREN) {
+            p.error(
                 sc::EXPECTED_NODE_AFTER_REL,
                 "expected node pattern after relationship",
             );
             break;
         }
+        node(p, cx);
     }
-    m.complete(p, SyntaxKind::PATTERN_PART);
 }
 
-/// `ShortestPathPattern = ('shortestPath' | 'allShortestPaths') '(' PathElement+ ')'`
-/// — spec ungrammar `ShortestPathPattern`, spec §6.4 / §19 row
-/// "shortest-path".
-///
-/// Enters on the keyword token. Consumes the keyword, the opening `(`,
-/// the inner path pattern (a single relationship pattern, normally
-/// with a variable-length quantifier `*`), and the closing `)`. The
-/// inner pattern is wrapped in a `PATTERN_PART` so HIR / sema lower
-/// it through the same code path as a bare path. Recovery: E0077 on
-/// a missing `)`.
-fn shortest_path_pattern(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::SHORTESTPATH_KW) || p.at(SyntaxKind::ALLSHORTESTPATHS_KW));
+/// `(` that groups a path rather than opening a node (GQL §16.7).
+pub(crate) fn at_parenthesized_path(p: &Parser<'_>) -> bool {
+    nth_path_start(p, 1)
+        || (p.nth_name(1) && p.nth(2) == EQ)
+        || (matches!(p.nth(1), WALK_KW | TRAIL_KW | SIMPLE_KW | ACYCLIC_KW)
+            && (matches!(p.nth(2), PATH_KW | PATHS_KW) || nth_path_start(p, 2)))
+}
+
+pub(crate) fn nth_path_start(p: &Parser<'_>, n: usize) -> bool {
+    p.nth(n) == L_PAREN || nth_edge(p, n)
+}
+
+/// `'(' (name '=')? mode? path where? ')' quantifier?`
+fn parenthesized_path(p: &mut Parser<'_>, cx: PatternContext) {
     let m = p.start();
-    p.bump_any();
-    if !p.eat(SyntaxKind::L_PAREN) {
-        p.error_code(
-            sc::EXPECTED_LPAREN_NODE,
-            "expected '(' after `shortestPath` / `allShortestPaths`",
-        );
-    }
-    // Reuse `path_pattern` for the canonical inner shape. This keeps
-    // the grammar accepted here exactly aligned with what MATCH accepts
-    // in a bare position — labels, types, variable-length hops (`*`,
-    // `*1..n`).
-    if p.at(SyntaxKind::L_PAREN) {
-        path_pattern(p);
-    } else {
-        p.error_code(
-            sc::EXPECTED_LPAREN_NODE,
-            "expected '(' to start a node pattern",
-        );
-    }
-    if !p.eat(SyntaxKind::R_PAREN) {
-        p.error_code(
-            sc::EXPECTED_RPAREN_SHORTEST_PATH,
-            "expected ')' to close `shortestPath` / `allShortestPaths`",
-        );
-    }
-    m.complete(p, SyntaxKind::SHORTEST_PATH_PATTERN);
-}
-
-fn at_rel_start(p: &mut Parser<'_>) -> bool {
-    matches!(p.current(), SyntaxKind::MINUS | SyntaxKind::ARROW_L)
-}
-
-/// `NodePattern = '(' IDENT? LabelList? PropertyMap? ')'`
-fn node_pattern(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::L_PAREN));
-    let m = p.start();
-    p.bump(SyntaxKind::L_PAREN);
-
-    // Optional name binder.
-    if p.at_name_like() {
-        name_binder(p);
-    }
-    // Optional label list.
-    if p.at(SyntaxKind::COLON) {
-        label_expr(p);
-    }
-    // Optional property map.
-    if p.at(SyntaxKind::L_BRACE) {
-        property_map(p);
-    }
-
-    if !p.eat(SyntaxKind::R_PAREN) {
-        // Virtual-token insertion per spec §4.3: emit diagnostic at the
-        // expected position and continue. No bytes are consumed.
-        p.error_code(
-            sc::EXPECTED_RPAREN_NODE,
-            "expected ')' to close node pattern",
-        );
-    }
-    m.complete(p, SyntaxKind::NODE_PATTERN);
-}
-
-/// Relationship pattern: `-[...]-`, `-[...]->`, or `<-[...]-`. Only
-/// fixed-length; variable-length (`*m..n`) is deferred per cy-nom scope.
-fn rel_pattern(p: &mut Parser<'_>) {
-    debug_assert!(at_rel_start(p));
-    let m = p.start();
-
-    let left_arrow = if p.at(SyntaxKind::ARROW_L) {
-        p.bump(SyntaxKind::ARROW_L);
-        true
-    } else {
-        // `-` or `-[...]-*`
-        if !p.eat(SyntaxKind::MINUS) {
-            p.error_code(
-                sc::EXPECTED_DASH_REL_START,
-                "expected '-' at relationship start",
-            );
-        }
-        false
-    };
-
-    // Optional detail in square brackets.
-    if p.at(SyntaxKind::L_BRACK) {
-        rel_detail(p);
-    }
-
-    // Closing arrow. The left_arrow case requires a plain `-`; otherwise
-    // we accept either `-` or `->`.
-    if left_arrow {
-        if !p.eat(SyntaxKind::MINUS) {
-            p.error_code(
-                sc::EXPECTED_DASH_REL_CLOSE,
-                "expected '-' to close relationship",
-            );
-        }
-    } else if !(p.eat(SyntaxKind::ARROW_R) || p.eat(SyntaxKind::MINUS)) {
-        p.error_code(
-            sc::EXPECTED_DASH_OR_ARROW,
-            "expected '-' or '->' to close relationship",
-        );
-    }
-
-    // GQL postfix one-or-more quantifier `->+` (cy-3mq, ISO/IEC
-    // 39075:2024 §10.5). A bare `+` immediately after the closing arrow
-    // means "one or more hops"; we wrap it in the existing REL_LENGTH
-    // node so HIR sees a uniform quantifier shape regardless of which
-    // surface spelling was used.
-    if p.at(SyntaxKind::PLUS) {
-        let q = p.start();
-        p.bump(SyntaxKind::PLUS);
-        q.complete(p, SyntaxKind::REL_LENGTH);
-    }
-
-    // GQL-distinct post-arrow variable-length quantifier `->{m,n}`
-    // (ISO/IEC 39075:2024 §10.6; cy-q2g). The classical openCypher form
-    // is `-[*m..n]->` (quantifier inside the bracketed detail, parsed
-    // via `rel_length`). The GQL brace-form puts the quantifier after
-    // the closing arrow as `->{m,n}` or `-{m,n}-` style; we accept the
-    // brace-block in this trailing position and wrap it as a
-    // `REL_LENGTH` child of the same `REL_PATTERN`, so HIR /
-    // downstream sees a single uniform quantifier shape regardless of
-    // which surface spelling was used. The brace pair `{m,n}` is
-    // unambiguous here — no other production places `{` directly
-    // against the end of a relationship pattern (the property-map `{`
-    // sits inside `REL_DETAIL`, which is already closed by `]`).
-    if p.at(SyntaxKind::L_BRACE) {
-        rel_brace_length(p);
-    }
-
-    m.complete(p, SyntaxKind::REL_PATTERN);
-}
-
-/// `RelBraceLength = '{' IntLiteral (',' IntLiteral)? '}'` — GQL
-/// postfix variable-length quantifier on a relationship pattern
-/// (cy-q2g; ISO/IEC 39075:2024 §10.6).
-///
-/// Emits a `REL_LENGTH` node identical in shape to the classical
-/// `*m..n` quantifier produced by `rel_length`, so HIR lowering does
-/// not branch on the surface spelling. The parser is permissive (no
-/// dedicated diagnostics) — a malformed brace-block leaves downstream
-/// recovery to flag the trailing tokens, mirroring how `rel_length`
-/// itself only consumes what matches. The recovery-budget gate stays
-/// honest because we emit no codes here.
-fn rel_brace_length(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::L_BRACE));
-    let m = p.start();
-    p.bump(SyntaxKind::L_BRACE);
-    let _ = p.eat(SyntaxKind::INT_LITERAL);
-    if p.eat(SyntaxKind::COMMA) {
-        let _ = p.eat(SyntaxKind::INT_LITERAL);
-    }
-    let _ = p.eat(SyntaxKind::R_BRACE);
-    m.complete(p, SyntaxKind::REL_LENGTH);
-}
-
-/// `'[' RelDetail? ']'` — contents mirror `NodePattern`'s inner trio but
-/// without the outer parens. Variable-length hops (`*m..n`) land later.
-fn rel_detail(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::L_BRACK));
-    let m = p.start();
-    p.bump(SyntaxKind::L_BRACK);
-
-    // Optional name binder.
-    if p.at_name_like() {
-        name_binder(p);
-    }
-    // Optional type expression: `:Type` (pipe disjunction deferred).
-    if p.at(SyntaxKind::COLON) {
-        rel_type_expr(p);
-    }
-    // Optional variable-length quantifier: `*`, `*n`, `*n..`, `*n..m`, `*..m`.
-    if p.at(SyntaxKind::STAR) {
-        rel_length(p);
-    }
-    // Optional property map.
-    if p.at(SyntaxKind::L_BRACE) {
-        property_map(p);
-    }
-
-    if !p.eat(SyntaxKind::R_BRACK) {
-        p.error_code(
-            sc::EXPECTED_RBRACK_REL,
-            "expected ']' to close relationship detail",
-        );
-    }
-    m.complete(p, SyntaxKind::REL_DETAIL);
-}
-
-/// Label / rel-type names are (per Cypher) unrestricted identifiers — any
-/// keyword spelling is a valid label. Accept `IDENT` / `QUOTED_IDENT` and any
-/// token whose kind is in the keyword zone; the concrete token kind still
-/// round-trips in the CST so diagnostic-producing passes keep the span.
-fn eat_label_or_type_name(p: &mut Parser<'_>) -> bool {
-    if p.eat(SyntaxKind::IDENT) || p.eat(SyntaxKind::QUOTED_IDENT) {
-        return true;
-    }
-    if p.current().is_keyword() {
-        p.bump_any();
-        return true;
-    }
-    false
-}
-
-/// `LabelExpr` — node-pattern label list.
-///
-/// Backwards-compatible classical form: `(':' IDENT)+` (colon-conjunction,
-/// emitted as a single flat `LABEL_EXPR` whose direct children are
-/// COLON tokens and bare label-name tokens — the CST shape that
-/// pre-cy-p3cl consumers depend on).  When the first label is followed
-/// by a GQL §16.4 `labelExpression` operator (`&`, `|`), or the body
-/// starts with a non-classical primary (`!`, `%`, `(`), the parser
-/// switches to a precedence-climbing form that wraps sub-expressions in
-/// dedicated `LABEL_DISJUNCTION_EXPR` / `LABEL_CONJUNCTION_EXPR` /
-/// `LABEL_NEGATION_EXPR` / `LABEL_WILDCARD_EXPR` / `LABEL_PAREN_EXPR`
-/// nodes.  The outer `LABEL_EXPR` always wraps the result so existing
-/// AST accessors continue to find a `LABEL_EXPR` child on
-/// `NODE_PATTERN`.  cy-p3cl.
-fn label_expr(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::COLON));
-    let m = p.start();
-
-    // Consume the introducing `:`.
-    p.bump(SyntaxKind::COLON);
-
-    // Decide which surface form to parse.  The classical multi-`:`
-    // shape `(n:A:B)` is preserved bit-for-bit so existing CST
-    // snapshots and AST consumers do not drift; cy-p3cl only diverges
-    // when the body begins with a non-classical primary (`!`, `%`,
-    // `(`) or when an operator (`&`, `|`) appears after the head label.
-    if matches!(
-        p.current(),
-        SyntaxKind::BANG | SyntaxKind::PERCENT | SyntaxKind::L_PAREN
-    ) {
-        // §16.4 surface starting with `!`, `%`, or `(`.
-        label_disjunction(p);
-    } else if (p.current() == SyntaxKind::IDENT
-        || p.current() == SyntaxKind::QUOTED_IDENT
-        || p.current().is_keyword())
-        && matches!(p.nth(1), SyntaxKind::AMP | SyntaxKind::PIPE)
-    {
-        // Bare label followed by an operator — switch to §16.4 parser.
-        label_disjunction(p);
-    } else if eat_label_or_type_name(p) {
-        // Classical Cypher: `:Label (: Label)*`.
-        while p.at(SyntaxKind::COLON) {
-            p.bump(SyntaxKind::COLON);
-            if !eat_label_or_type_name(p) {
-                p.error_code(sc::EXPECTED_LABEL, "expected label after ':'");
-                break;
+    p.bump(L_PAREN);
+    let done = p.nested(|p| {
+        p.bracketed(|p| {
+            if p.at_name() && p.nth(1) == EQ {
+                p.name(sc::EXPECTED_IDENT, "expected identifier");
+                p.bump(EQ);
             }
-        }
-    } else {
-        p.error_code(sc::EXPECTED_LABEL, "expected label after ':'");
+            path_prefix(p);
+            path(p, cx);
+            if p.at(WHERE_KW) {
+                clause::where_clause(p);
+            }
+        });
+    });
+    if done.is_none() {
+        p.recover();
     }
-
-    m.complete(p, SyntaxKind::LABEL_EXPR);
+    p.expect(
+        R_PAREN,
+        sc::EXPECTED_PATH_PATTERN,
+        "expected ')' to close the path pattern",
+    );
+    quantifier(p);
+    m.complete(p, PAREN_PATH);
 }
 
-/// Disjunction: `<conj> ('|' <conj>)*` — lowest precedence in §16.4.
-/// Left-associative; we re-parent via `CompletedMarker::precede` so the
-/// CST shape matches the grammar's left-recursive `labelExpression`.
-fn label_disjunction(p: &mut Parser<'_>) {
-    let Some(mut lhs) = label_conjunction(p) else {
+// --- Elements ------------------------------------------------------------
+
+fn node(p: &mut Parser<'_>, cx: PatternContext) {
+    let m = p.start();
+    p.bump(L_PAREN);
+    p.bracketed(|p| element_filler(p, LABEL_EXPR));
+    p.expect(
+        R_PAREN,
+        sc::EXPECTED_RPAREN_NODE,
+        "expected ')' to close node pattern",
+    );
+    if cx == PatternContext::Match {
+        quantifier(p);
+    }
+    m.complete(p, NODE_PATTERN);
+}
+
+/// `name? ((':' | IS) labels)? ('*' range)? (properties | WHERE expr)*`
+fn element_filler(p: &mut Parser<'_>, labels: SyntaxKind) {
+    if p.at_name() {
+        p.name(sc::EXPECTED_IDENT, "expected identifier");
+    }
+    if matches!(p.current(), COLON | IS_KW) {
+        label_expr(p, labels);
+    }
+    if labels == REL_TYPE_EXPR && p.at(STAR) {
+        hop_range(p);
+    }
+    if p.at(L_BRACE) {
+        property_map(p);
+    }
+    if p.at(WHERE_KW) {
+        clause::where_clause(p);
+    }
+}
+
+/// `'*' (n | n? '..' m?)?`, Cypher's variable-length form.
+fn hop_range(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(STAR);
+    p.eat(INT_LITERAL);
+    if p.eat(DOT_DOT) {
+        p.eat(INT_LITERAL);
+    }
+    m.complete(p, REL_LENGTH);
+}
+
+/// `'*' | '+' | '?' | '{' n '}' | '{' n? ',' m? '}'` (GQL §16.11).
+fn quantifier(p: &mut Parser<'_>) {
+    let braced = p.at(L_BRACE) && matches!(p.nth(1), INT_LITERAL | COMMA);
+    if !braced && !matches!(p.current(), STAR | PLUS | QUESTION) {
         return;
-    };
-    while p.at(SyntaxKind::PIPE) {
-        let outer = lhs.precede(p);
-        p.bump(SyntaxKind::PIPE);
-        let _ = label_conjunction(p);
-        lhs = outer.complete(p, SyntaxKind::LABEL_DISJUNCTION_EXPR);
+    }
+    let m = p.start();
+    p.bump_keyword();
+    if braced {
+        p.eat(INT_LITERAL);
+        if p.eat(COMMA) {
+            p.eat(INT_LITERAL);
+        }
+        p.expect(
+            R_BRACE,
+            sc::EXPECTED_QUANTIFIER,
+            "expected '}' to close the quantifier",
+        );
+    }
+    m.complete(p, REL_LENGTH);
+}
+
+fn nth_edge(p: &Parser<'_>, n: usize) -> bool {
+    matches!(p.nth(n), MINUS | ARROW_L | ARROW_R | TILDE)
+        || (p.nth(n) == LT && p.nth(n + 1) == TILDE)
+}
+
+/// Whether the tokens `n` ahead are an edge and not arithmetic. Only used
+/// inside expressions, where `(a) - [1]` and `(a) - (b)` are subtractions.
+pub(crate) fn edge_follows(p: &Parser<'_>, n: usize) -> bool {
+    match p.nth(n) {
+        ARROW_L | ARROW_R | TILDE => true,
+        LT => p.nth(n + 1) == TILDE,
+        MINUS => match p.nth(n + 1) {
+            MINUS | ARROW_R | SLASH => true,
+            L_BRACK => p
+                .after_group(n + 1)
+                .is_some_and(|end| matches!(p.nth(end), MINUS | ARROW_R)),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
-/// Conjunction: `<neg> ('&' <neg>)*` — middle precedence.
-fn label_conjunction(p: &mut Parser<'_>) -> Option<crate::parser::CompletedMarker> {
-    let mut lhs = label_negation(p)?;
-    while p.at(SyntaxKind::AMP) {
-        let outer = lhs.precede(p);
-        p.bump(SyntaxKind::AMP);
-        let _ = label_negation(p);
-        lhs = outer.complete(p, SyntaxKind::LABEL_CONJUNCTION_EXPR);
+/// Any edge form. GQL's compound tokens arrive in pieces; the bare forms
+/// are told apart by whether the pieces touch, because `<-` followed by a
+/// separate `-` is two edges.
+fn edge(p: &mut Parser<'_>, cx: PatternContext) {
+    let m = p.start();
+    let opener = p.current();
+    if opener == LT {
+        p.bump(LT);
+        p.bump(TILDE);
+    } else {
+        let joined = p.joined();
+        p.bump(opener);
+        let second = match (opener, p.current()) {
+            (MINUS, MINUS | ARROW_R) | (ARROW_L, MINUS | ARROW_R | GT) | (TILDE, GT) => joined,
+            _ => false,
+        };
+        // Whitespace inside `- -> (` is fine as long as a node follows.
+        let spaced = cx != PatternContext::Match
+            && opener != TILDE
+            && matches!(p.current(), MINUS | ARROW_R);
+        if second || spaced {
+            p.bump_keyword();
+            finish_edge(p, m, cx);
+            return;
+        }
+    }
+    if p.at(SLASH) && opener != ARROW_R {
+        simplified_path(p);
+        if cx == PatternContext::Match {
+            quantifier(p);
+        }
+        m.complete(p, SIMPLIFIED_PATH);
+        return;
+    }
+    if p.at(L_BRACK) && opener != ARROW_R {
+        edge_detail(p);
+        edge_close(p, opener);
+    }
+    finish_edge(p, m, cx);
+}
+
+fn finish_edge(p: &mut Parser<'_>, m: crate::parser::Marker, cx: PatternContext) {
+    if cx == PatternContext::Match {
+        quantifier(p);
+    }
+    m.complete(p, REL_PATTERN);
+}
+
+fn edge_detail(p: &mut Parser<'_>) {
+    let detail = p.start();
+    p.bump(L_BRACK);
+    p.bracketed(|p| element_filler(p, REL_TYPE_EXPR));
+    p.expect(
+        R_BRACK,
+        sc::EXPECTED_RBRACK_REL,
+        "expected ']' to close relationship detail",
+    );
+    detail.complete(p, REL_DETAIL);
+}
+
+fn edge_close(p: &mut Parser<'_>, opener: SyntaxKind) {
+    if matches!(opener, MINUS | ARROW_L) {
+        // `]- >` with a space is Cypher.
+        if p.at(MINUS) && p.nth(1) == GT {
+            p.bump(MINUS);
+            p.bump(GT);
+        } else if !(p.eat(ARROW_R) || p.eat(MINUS)) {
+            p.error(
+                sc::EXPECTED_DASH_OR_ARROW,
+                "expected '-' or '->' to close relationship",
+            );
+        }
+        return;
+    }
+    let joined = p.joined();
+    if p.expect(
+        TILDE,
+        sc::EXPECTED_DASH_OR_ARROW,
+        "expected '~' or '~>' to close relationship",
+    ) && joined
+        && opener == TILDE
+    {
+        p.eat(GT);
+    }
+}
+
+/// `'{' (key ':' expr),* '}'`
+fn property_map(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(L_BRACE);
+    if !p.at(R_BRACE) {
+        p.bracketed(|p| {
+            p.comma_list(|p| {
+                p.key(sc::EXPECTED_PROP_KEY, "expected property key");
+                p.expect(
+                    COLON,
+                    sc::EXPECTED_COLON_PROP,
+                    "expected ':' in property entry",
+                );
+                expression::required(
+                    p,
+                    sc::EXPECTED_PROP_VALUE,
+                    "expected expression for property value",
+                );
+            });
+        });
+    }
+    p.expect(
+        R_BRACE,
+        sc::EXPECTED_RBRACE_PROP,
+        "expected '}' to close property map",
+    );
+    m.complete(p, PROPERTY_MAP);
+}
+
+// --- Labels -----------------------------------------------------------------
+
+/// `(':' | IS) label-expression`. A plain name stays a bare token and
+/// Cypher's `:A:B` a flat list; operators build a tree.
+pub(crate) fn label_expr(p: &mut Parser<'_>, kind: SyntaxKind) {
+    let m = p.start();
+    p.bump_keyword();
+    label_expr_body(p, kind);
+    m.complete(p, kind);
+}
+
+pub(crate) fn label_expr_body(p: &mut Parser<'_>, kind: SyntaxKind) {
+    let simple = p.at_key() && !(p.nth(1) == AMP || (p.nth(1) == PIPE && !p.no_pipe));
+    if simple {
+        p.bump_any();
+        while p.eat(COLON) {
+            p.key(sc::EXPECTED_LABEL, "expected label after ':'");
+        }
+    } else if p.at_key() || matches!(p.current(), BANG | PERCENT | L_PAREN) {
+        label_or(p);
+    } else if kind == REL_TYPE_EXPR {
+        p.error(
+            sc::EXPECTED_REL_TYPE,
+            "expected relationship type after ':'",
+        );
+    } else {
+        p.error(sc::EXPECTED_LABEL, "expected label after ':'");
+    }
+}
+
+fn label_or(p: &mut Parser<'_>) {
+    let Some(mut lhs) = label_and(p) else { return };
+    while p.at(PIPE) && !p.no_pipe {
+        let m = lhs.precede(p);
+        p.bump(PIPE);
+        p.eat(COLON); // `:A|:B`, pre-9 Cypher.
+        label_and(p);
+        lhs = m.complete(p, LABEL_DISJUNCTION_EXPR);
+    }
+}
+
+fn label_and(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let mut lhs = label_unary(p)?;
+    while p.at(AMP) {
+        let m = lhs.precede(p);
+        p.bump(AMP);
+        label_unary(p);
+        lhs = m.complete(p, LABEL_CONJUNCTION_EXPR);
     }
     Some(lhs)
 }
 
-/// Negation: `'!' <neg>` | `<primary>` — highest precedence among the
-/// operators. Right-associative (`!!A` parses as `!(!A)`).
-fn label_negation(p: &mut Parser<'_>) -> Option<crate::parser::CompletedMarker> {
-    if p.at(SyntaxKind::BANG) {
-        let m = p.start();
-        p.bump(SyntaxKind::BANG);
-        if label_negation(p).is_none() {
-            p.error_code(
-                sc::EXPECTED_LABEL_AFTER_BANG,
-                "expected label expression after '!'",
-            );
+fn label_unary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let m = p.start();
+    let kind = match p.current() {
+        BANG => {
+            p.bump(BANG);
+            if p.at_key() || matches!(p.current(), BANG | PERCENT | L_PAREN) {
+                p.nested(label_unary);
+            } else {
+                p.error(
+                    sc::EXPECTED_LABEL_AFTER_BANG,
+                    "expected label expression after '!'",
+                );
+            }
+            LABEL_NEGATION_EXPR
         }
-        return Some(m.complete(p, SyntaxKind::LABEL_NEGATION_EXPR));
-    }
-    label_primary(p)
-}
-
-/// Primary: label name, wildcard `%`, or parenthesised sub-expression.
-/// Returns `None` (with a diagnostic) when nothing primary-shaped is
-/// at the cursor — the caller decides whether to break a binary loop.
-fn label_primary(p: &mut Parser<'_>) -> Option<crate::parser::CompletedMarker> {
-    if p.at(SyntaxKind::PERCENT) {
-        let m = p.start();
-        p.bump(SyntaxKind::PERCENT);
-        return Some(m.complete(p, SyntaxKind::LABEL_WILDCARD_EXPR));
-    }
-    if p.at(SyntaxKind::L_PAREN) {
-        let m = p.start();
-        p.bump(SyntaxKind::L_PAREN);
-        label_disjunction(p);
-        if !p.eat(SyntaxKind::R_PAREN) {
-            p.error_code(
+        PERCENT => {
+            p.bump(PERCENT);
+            LABEL_WILDCARD_EXPR
+        }
+        L_PAREN => {
+            p.bump(L_PAREN);
+            p.nested(|p| p.bracketed(label_or));
+            p.expect(
+                R_PAREN,
                 sc::EXPECTED_RPAREN_LABEL,
                 "expected ')' to close label expression",
             );
+            LABEL_PAREN_EXPR
         }
-        return Some(m.complete(p, SyntaxKind::LABEL_PAREN_EXPR));
-    }
-    // Bare label name — IDENT / quoted ident / any keyword spelling.
-    // Wrap in a `NAME` node so consumers see a uniform handle.
-    if p.at(SyntaxKind::IDENT) || p.at(SyntaxKind::QUOTED_IDENT) || p.current().is_keyword() {
-        let m = p.start();
-        let _ = eat_label_or_type_name(p);
-        return Some(m.complete(p, SyntaxKind::NAME));
-    }
-    p.error_code(
-        sc::EXPECTED_LABEL_EXPR,
-        "expected label expression (label name, '%', '!', or '(')",
+        _ if p.at_key() => {
+            p.bump_any();
+            NAME
+        }
+        _ => {
+            m.abandon(p);
+            p.error(
+                sc::EXPECTED_LABEL_EXPR,
+                "expected label expression (label name, '%', '!', or '(')",
+            );
+            return None;
+        }
+    };
+    Some(m.complete(p, kind))
+}
+
+// --- Simplified paths (GQL §16.12) ---------------------------------------------
+
+/// `'/' contents '/' close`; the opening arrow is already consumed.
+fn simplified_path(p: &mut Parser<'_>) {
+    p.bump(SLASH);
+    p.bracketed(simplified_contents);
+    p.expect(
+        SLASH,
+        sc::EXPECTED_SIMPLIFIED_PATH,
+        "expected '/' to close the simplified path",
     );
-    None
-}
-
-/// `RangeHops = '*' (IntLiteral ('..' IntLiteral?)?)? | '*' '..' IntLiteral`
-/// — the variable-length hop quantifier inside `REL_DETAIL`. Spec
-/// `cypher.ungrammar` `RangeHops`; emitted as `REL_LENGTH`.
-fn rel_length(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::STAR));
-    let m = p.start();
-    p.bump(SyntaxKind::STAR);
-    // Three shapes: `*`, `*n ...`, `*.. m`.
-    if p.at(SyntaxKind::INT_LITERAL) {
-        p.bump(SyntaxKind::INT_LITERAL);
-        if p.at(SyntaxKind::DOT_DOT) {
-            p.bump(SyntaxKind::DOT_DOT);
-            // Upper bound is optional.
-            p.eat(SyntaxKind::INT_LITERAL);
+    let joined = p.joined();
+    if p.eat(TILDE) {
+        if joined {
+            p.eat(GT);
         }
-    } else if p.at(SyntaxKind::DOT_DOT) {
-        p.bump(SyntaxKind::DOT_DOT);
-        p.eat(SyntaxKind::INT_LITERAL);
-    }
-    m.complete(p, SyntaxKind::REL_LENGTH);
-}
-
-/// `':' IDENT` — rel-type expression. Pipe disjunction (`A|B`) is
-/// deferred per cy-nom scope.
-fn rel_type_expr(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::COLON));
-    let m = p.start();
-    p.bump(SyntaxKind::COLON);
-    if !eat_label_or_type_name(p) {
-        p.error_code(
-            sc::EXPECTED_REL_TYPE,
-            "expected relationship type after ':'",
+    } else if !(p.eat(ARROW_R) || p.eat(MINUS)) {
+        p.error(
+            sc::EXPECTED_DASH_OR_ARROW,
+            "expected '-', '->', '~' or '~>' to close the simplified path",
         );
     }
-    // cy-nom: v1 scope — `A|B` rel-type disjunction lands in a follow-up bead.
-    m.complete(p, SyntaxKind::REL_TYPE_EXPR);
 }
 
-/// `'{' (key ':' Expr (',' key ':' Expr)*)? '}'`
-fn property_map(p: &mut Parser<'_>) {
-    debug_assert!(p.at(SyntaxKind::L_BRACE));
-    let m = p.start();
-    p.bump(SyntaxKind::L_BRACE);
-
-    if !p.at(SyntaxKind::R_BRACE) {
-        property_kv(p);
-        while p.at(SyntaxKind::COMMA) {
-            p.bump(SyntaxKind::COMMA);
-            property_kv(p);
+fn simplified_contents(p: &mut Parser<'_>) {
+    let Some(mut lhs) = simplified_term(p) else {
+        p.error(
+            sc::EXPECTED_SIMPLIFIED_PATH,
+            "expected a label in the simplified path",
+        );
+        return;
+    };
+    while matches!(p.current(), PIPE | MULTISET_ALT) {
+        let m = lhs.precede(p);
+        p.bump_keyword();
+        if simplified_term(p).is_none() {
+            p.error(sc::EXPECTED_SIMPLIFIED_PATH, "expected a label");
         }
-    }
-
-    if !p.eat(SyntaxKind::R_BRACE) {
-        p.error_code(
-            sc::EXPECTED_RBRACE_PROP,
-            "expected '}' to close property map",
-        );
-    }
-    m.complete(p, SyntaxKind::PROPERTY_MAP);
-}
-
-fn property_kv(p: &mut Parser<'_>) {
-    // cy-z0x8: accept GQL clause-level keywords that openCypher uses as
-    // plain identifiers in property-key position (`{first: ...}` etc.).
-    // See `Parser::at_name_like` for the full list.
-    if !p.eat_name_like() {
-        p.error_code(sc::EXPECTED_PROP_KEY, "expected property key");
-    }
-    if !p.eat(SyntaxKind::COLON) {
-        p.error_code(sc::EXPECTED_COLON_PROP, "expected ':' in property entry");
-    }
-    if expression::expr(p).is_none() {
-        p.error_code(
-            sc::EXPECTED_PROP_VALUE,
-            "expected expression for property value",
-        );
+        lhs = m.complete(p, SIMPLIFIED_ALTERNATION);
     }
 }
 
-/// A plain `IDENT` / `QUOTED_IDENT` wrapped in a `NAME` node, for binders that
-/// live inside patterns.  cy-z0x8: also accepts the four name-like GQL
-/// keywords (`OFFSET` / `NULLS` / `FIRST` / `LAST`) so openCypher-style
-/// queries that bind them as variable names keep parsing.
-fn name_binder(p: &mut Parser<'_>) {
+fn simplified_term(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let mut lhs = simplified_and(p)?;
+    while at_simplified_factor(p) {
+        let m = lhs.precede(p);
+        simplified_and(p);
+        lhs = m.complete(p, SIMPLIFIED_CONCAT);
+    }
+    Some(lhs)
+}
+
+fn at_simplified_factor(p: &Parser<'_>) -> bool {
+    p.at_key() || matches!(p.current(), BANG | L_PAREN | LT | TILDE | MINUS)
+}
+
+fn simplified_and(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let mut lhs = simplified_factor(p)?;
+    while p.at(AMP) {
+        let m = lhs.precede(p);
+        p.bump(AMP);
+        if simplified_factor(p).is_none() {
+            p.error(sc::EXPECTED_SIMPLIFIED_PATH, "expected a label after `&`");
+        }
+        lhs = m.complete(p, SIMPLIFIED_CONJUNCTION);
+    }
+    Some(lhs)
+}
+
+/// `override? label '>'? quantifier?`
+fn simplified_factor(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let lhs = match p.current() {
+        LT | TILDE | MINUS => {
+            let m = p.start();
+            let opener = p.current();
+            p.bump(opener);
+            let left_or_undirected = opener == LT && p.eat(TILDE);
+            if simplified_label(p).is_none() {
+                p.error(sc::EXPECTED_SIMPLIFIED_PATH, "expected a label");
+            }
+            if opener != MINUS && !left_or_undirected {
+                p.eat(GT);
+            }
+            m.complete(p, SIMPLIFIED_DIRECTED)
+        }
+        _ => {
+            let label = simplified_label(p)?;
+            if p.at(GT) {
+                let m = label.precede(p);
+                p.bump(GT);
+                m.complete(p, SIMPLIFIED_DIRECTED)
+            } else {
+                label
+            }
+        }
+    };
+    if matches!(p.current(), STAR | PLUS | QUESTION | L_BRACE) {
+        let m = lhs.precede(p);
+        quantifier(p);
+        return Some(m.complete(p, SIMPLIFIED_QUANTIFIED));
+    }
+    Some(lhs)
+}
+
+/// `'!'? (label | '(' contents ')')`
+fn simplified_label(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
-    if !p.eat_name_like() {
-        p.error_code(sc::EXPECTED_IDENT, "expected identifier");
-    }
-    m.complete(p, SyntaxKind::NAME);
+    let kind = if p.eat(BANG) {
+        if p.nested(simplified_label).flatten().is_none() {
+            p.error(sc::EXPECTED_LABEL_AFTER_BANG, "expected a label after '!'");
+        }
+        SIMPLIFIED_NEGATION
+    } else if p.eat(L_PAREN) {
+        p.nested(|p| p.bracketed(simplified_contents));
+        p.expect(
+            R_PAREN,
+            sc::EXPECTED_RPAREN_LABEL,
+            "expected ')' to close the group",
+        );
+        SIMPLIFIED_PAREN
+    } else if p.at_key() {
+        p.bump_any();
+        NAME
+    } else {
+        m.abandon(p);
+        return None;
+    };
+    Some(m.complete(p, kind))
 }

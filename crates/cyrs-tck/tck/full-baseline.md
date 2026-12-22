@@ -23,50 +23,50 @@ acceptance is not yet equivalent to pass-rate.
 |---|---|
 | Feature files scanned | **220** |
 | Scenario cases (outline rows expanded) | **3897** |
-| Accepted by parser | **3759** (96.5 %) |
-| Rejected by parser | **138** (3.5 %) |
+| Accepted by parser | **3873** (99.4 %) |
+| Rejected by parser | **24** (0.6 %) |
 
 ## Per-area pass counts
 
 | Area | Accepted | Total | % |
 |---|---|---|---|
-| `clauses/call` | 50 | 52 | 96.2 % |
-| `clauses/create` | 76 | 78 | 97.4 % |
-| `clauses/delete` | 39 | 41 | 95.1 % |
-| `clauses/match` | 371 | 381 | 97.4 % |
-| `clauses/match-where` | 29 | 34 | 85.3 % |
-| `clauses/merge` | 68 | 75 | 90.7 % |
+| `clauses/call` | 52 | 52 | 100.0 % |
+| `clauses/create` | 78 | 78 | 100.0 % |
+| `clauses/delete` | 41 | 41 | 100.0 % |
+| `clauses/match` | 377 | 381 | 99.0 % |
+| `clauses/match-where` | 34 | 34 | 100.0 % |
+| `clauses/merge` | 73 | 75 | 97.3 % |
 | `clauses/remove` | 33 | 33 | 100.0 % |
-| `clauses/return` | 57 | 63 | 90.5 % |
+| `clauses/return` | 63 | 63 | 100.0 % |
 | `clauses/return-orderby` | 35 | 35 | 100.0 % |
-| `clauses/return-skip-limit` | 25 | 31 | 80.6 % |
-| `clauses/set` | 46 | 53 | 86.8 % |
+| `clauses/return-skip-limit` | 31 | 31 | 100.0 % |
+| `clauses/set` | 53 | 53 | 100.0 % |
 | `clauses/union` | 12 | 12 | 100.0 % |
 | `clauses/unwind` | 14 | 14 | 100.0 % |
-| `clauses/with` | 28 | 29 | 96.6 % |
-| `clauses/with-orderBy` | 283 | 292 | 96.9 % |
-| `clauses/with-skip-limit` | 8 | 9 | 88.9 % |
-| `clauses/with-where` | 18 | 19 | 94.7 % |
-| `expressions/aggregation` | 34 | 35 | 97.1 % |
-| `expressions/boolean` | 148 | 150 | 98.7 % |
+| `clauses/with` | 29 | 29 | 100.0 % |
+| `clauses/with-orderBy` | 292 | 292 | 100.0 % |
+| `clauses/with-skip-limit` | 9 | 9 | 100.0 % |
+| `clauses/with-where` | 19 | 19 | 100.0 % |
+| `expressions/aggregation` | 35 | 35 | 100.0 % |
+| `expressions/boolean` | 150 | 150 | 100.0 % |
 | `expressions/comparison` | 72 | 72 | 100.0 % |
 | `expressions/conditional` | 13 | 13 | 100.0 % |
-| `expressions/existentialSubqueries` | 5 | 10 | 50.0 % |
-| `expressions/graph` | 52 | 61 | 85.2 % |
-| `expressions/list` | 180 | 185 | 97.3 % |
-| `expressions/literals` | 101 | 131 | 77.1 % |
-| `expressions/map` | 39 | 44 | 88.6 % |
+| `expressions/existentialSubqueries` | 10 | 10 | 100.0 % |
+| `expressions/graph` | 61 | 61 | 100.0 % |
+| `expressions/list` | 185 | 185 | 100.0 % |
+| `expressions/literals` | 114 | 131 | 87.0 % |
+| `expressions/map` | 44 | 44 | 100.0 % |
 | `expressions/mathematical` | 5 | 6 | 83.3 % |
-| `expressions/null` | 40 | 44 | 90.9 % |
+| `expressions/null` | 44 | 44 | 100.0 % |
 | `expressions/path` | 7 | 7 | 100.0 % |
-| `expressions/pattern` | 38 | 50 | 76.0 % |
+| `expressions/pattern` | 50 | 50 | 100.0 % |
 | `expressions/precedence` | 121 | 121 | 100.0 % |
 | `expressions/quantifier` | 604 | 604 | 100.0 % |
 | `expressions/string` | 32 | 32 | 100.0 % |
-| `expressions/temporal` | 1001 | 1004 | 99.7 % |
+| `expressions/temporal` | 1004 | 1004 | 100.0 % |
 | `expressions/typeConversion` | 47 | 47 | 100.0 % |
 | `useCases/countingSubgraphMatches` | 11 | 11 | 100.0 % |
-| `useCases/triadicSelection` | 17 | 19 | 89.5 % |
+| `useCases/triadicSelection` | 19 | 19 | 100.0 % |
 
 ## Next steps
 

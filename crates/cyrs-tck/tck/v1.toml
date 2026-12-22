@@ -343,10 +343,10 @@ outcome = "ok"
 # ---------------------------------------------------------------------------
 
 [[scenario]]
-name    = "CALL subquery not supported (v1 red)"
+name    = "Inline CALL procedure (GQL 15.2)"
 tags    = ["@CALL-SUBQUERY"]
 query   = "CALL { MATCH (n) RETURN n } RETURN n"
-outcome = "error"
+outcome = "ok"
 
 [[scenario]]
 name    = "LOAD CSV not supported (v1 red)"

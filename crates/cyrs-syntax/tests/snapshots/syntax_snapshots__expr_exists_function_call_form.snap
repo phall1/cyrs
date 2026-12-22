@@ -23,7 +23,7 @@ SOURCE_FILE@0..31
             FUNCTION_CALL@16..31
               VAR_EXPR@16..23
                 WHITESPACE@16..17 " "
-                EXISTS_KW@17..23 "exists"
+                IDENT@17..23 "exists"
               L_PAREN@23..24 "("
               ARG_LIST@24..30
                 PROP_ACCESS_EXPR@24..30

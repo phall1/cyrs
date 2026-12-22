@@ -12,7 +12,7 @@ SOURCE_FILE@0..15
             FUNCTION_CALL@6..15
               VAR_EXPR@6..12
                 WHITESPACE@6..7 " "
-                COUNT_KW@7..12 "count"
+                IDENT@7..12 "count"
               L_PAREN@12..13 "("
               ARG_LIST@13..14
                 STAR@13..14 "*"

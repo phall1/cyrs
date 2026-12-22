@@ -23,7 +23,7 @@ SOURCE_FILE@0..34
             FUNCTION_CALL@16..34
               VAR_EXPR@16..22
                 WHITESPACE@16..17 " "
-                COUNT_KW@17..22 "count"
+                IDENT@17..22 "count"
               L_PAREN@22..23 "("
               DISTINCT_KW@23..31 "DISTINCT"
               ARG_LIST@31..33

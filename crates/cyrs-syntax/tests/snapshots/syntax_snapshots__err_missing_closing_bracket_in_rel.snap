@@ -1,6 +1,5 @@
 ---
 source: crates/cyrs-syntax/tests/syntax_snapshots.rs
-assertion_line: 401
 expression: "format_with_errors(\"MATCH (a)-[r (b) RETURN a\")"
 ---
 SOURCE_FILE@0..25
@@ -38,4 +37,3 @@ SOURCE_FILE@0..25
               IDENT@24..25 "a"
 ---errors---
 @13: expected ']' to close relationship detail
-@13: expected '-' or '->' to close relationship

@@ -55,7 +55,6 @@ categories   = ["database", "parser-implementations", "development-tools::debugg
 [workspace.dependencies]
 # syntax layer
 rowan     = "0.16"
-logos     = "0.14"
 smol_str  = "0.3"
 text-size = "1.1"
 drop_bomb = "0.1"

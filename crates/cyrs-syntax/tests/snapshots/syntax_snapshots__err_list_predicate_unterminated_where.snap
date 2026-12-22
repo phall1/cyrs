@@ -24,4 +24,3 @@ SOURCE_FILE@0..24
               WHERE_KW@19..24 "WHERE"
 ---errors---
 @24: expected predicate expression after WHERE in list predicate
-@24: expected `)` to close list predicate

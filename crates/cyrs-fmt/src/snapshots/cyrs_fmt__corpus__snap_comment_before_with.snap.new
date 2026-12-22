@@ -1,0 +1,9 @@
+---
+source: crates/cyrs-fmt/src/lib.rs
+assertion_line: 803
+expression: "fmt(\"MATCH (n)\\n// aggregate\\nWITH count(n) AS total\\nRETURN total\")"
+---
+MATCH (n)
+// aggregate
+WITH count(n) AS total
+RETURN total

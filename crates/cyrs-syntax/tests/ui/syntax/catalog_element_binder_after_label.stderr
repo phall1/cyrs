@@ -1,3 +1,3 @@
-error[E0011]: binder identifier must precede any `:Label` in a graph-type element
+error[E0011]: expected `)` to close graph-type element; a name comes before any `:Label`
  --> catalog_element_binder_after_label.cypher:170
 
