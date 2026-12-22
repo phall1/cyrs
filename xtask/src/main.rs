@@ -22,7 +22,7 @@ struct Xtask {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Pre-commit gate: fmt → clippy → test → deny (spec §17, AGENTS §4.3).
+    /// Pre-commit gate: fmt → clippy → test → doc → deny → check (spec §17, AGENTS §4.3).
     Gate,
     /// Re-bless compiletest golden corpus (spec §17.6).
     ///
@@ -39,7 +39,9 @@ enum Cmd {
     },
     /// Regenerate `cyrs-ast` from the grammar description (spec §5.2).
     Codegen,
-    /// Verify release gates are green (spec §17.17).
+    /// Verify the release gates that one machine can (spec §17.17): the
+    /// same steps as `gate`. Fuzz, Miri, mutation and bench results come
+    /// from the nightly and weekly workflows.
     Release,
     /// Run a fuzz target for the 5-minute PR gate (spec §17.4).
     Fuzz {
@@ -55,6 +57,10 @@ enum Cmd {
     /// full-tck tck_full_baseline -- --nocapture`.
     #[command(name = "tck-baseline")]
     TckBaseline,
+    /// Run every repository invariant gate and report all failures: the
+    /// non-coupling denylist, the `check-*` commands below, and
+    /// `cbindgen --check`. CI and `gate` both call this.
+    Check,
     /// Grammar <-> recovery.md symmetry gate (spec §4.3, §17.18).
     CheckRecovery,
     /// Verify every crate has a well-formed `CHANGELOG.md` (spec §18).
@@ -128,19 +134,16 @@ enum Cmd {
 fn main() -> Result<()> {
     let cli = Xtask::parse();
     match cli.cmd {
-        Cmd::Gate => gate(),
+        Cmd::Gate | Cmd::Release => gate(),
         Cmd::Bless { package, kind } => bless(package.as_deref(), kind.as_deref()),
         Cmd::Codegen => xtask::codegen::run(),
-        Cmd::Release => {
-            println!("[xtask release] verifies gates per spec §17.17");
-            Ok(())
-        }
         Cmd::Fuzz { target } => fuzz(&target),
         Cmd::TckFetch => {
             println!("[xtask tck-fetch] lands with the TCK harness");
             Ok(())
         }
         Cmd::TckBaseline => tck_baseline(),
+        Cmd::Check => check(),
         Cmd::CheckRecovery => xtask::check_recovery::run(),
         Cmd::CheckChangelogs => xtask::check_changelogs::run(),
         Cmd::CheckDiagCodes => xtask::check_diag_codes::run(),
@@ -297,24 +300,50 @@ fn gate() -> Result<()> {
         );
     }
 
-    // TODO(cy-kc9): non-coupling denylist greps (spec §2.C2) land via the
-    // sibling bead A4; wire the script in here once it exists.
-    // TODO(cy-590): diagnostic-code registry lint (spec §10.2) lands via
-    // the sibling bead A3; invoke it here once it exists.
-
-    // Recovery-range coverage (bead cy-gkh): every emitted E0001..=E0999
-    // code must be exercised by the property test or a UI fixture.
-    println!("==> xtask check-recovery-budget");
-    xtask::check_recovery_budget::run()?;
-
-    // C-ABI drift gate (spec 0004 §5.6, bead cy-dh6).  Runs on every
-    // commit — not just nightly — because a drifted header is a silent
-    // SemVer-major break the moment cyrs-ffi ships.  Skips gracefully
-    // if cbindgen is not on PATH (see xtask::cbindgen::run).
-    println!("==> xtask cbindgen --check");
-    xtask::cbindgen::run(true)?;
+    check()?;
 
     println!("==> gate OK");
+    Ok(())
+}
+
+/// A named invariant gate.
+type Gate = (&'static str, fn() -> Result<()>);
+
+/// Repository invariants that need no compiler: each is cheap, so run
+/// them all and report every failure at once.
+fn check() -> Result<()> {
+    let gates: [Gate; 6] = [
+        ("non-coupling (spec §2)", non_coupling),
+        ("check-recovery", xtask::check_recovery::run),
+        ("check-recovery-budget", xtask::check_recovery_budget::run),
+        ("check-changelogs", xtask::check_changelogs::run),
+        ("check-diag-codes", xtask::check_diag_codes::run),
+        ("cbindgen --check", || xtask::cbindgen::run(true)),
+    ];
+    let mut failed = Vec::new();
+    for (name, gate) in gates {
+        println!("==> {name}");
+        if let Err(err) = gate() {
+            eprintln!("FAILED {name}: {err:#}");
+            failed.push(name);
+        }
+    }
+    if !failed.is_empty() {
+        bail!("failed: {}", failed.join(", "));
+    }
+    Ok(())
+}
+
+/// The denylist script resolves paths from the workspace root.
+fn non_coupling() -> Result<()> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let status = Command::new("sh")
+        .arg("scripts/check-noncoupling.sh")
+        .current_dir(root)
+        .status()?;
+    if !status.success() {
+        bail!("forbidden dependency or domain name");
+    }
     Ok(())
 }
 

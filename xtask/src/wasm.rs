@@ -1,434 +1,217 @@
-//! `cargo xtask wasm-*` / `cargo xtask lsp-web-build` — developer
-//! wrappers around the WASM build pipelines.  Spec 0004 §4.2 (agent
-//! size budget), §7 (LSP-Web), §10.1 (smoke test).
+//! `cargo xtask wasm-*` / `cargo xtask lsp-web-build` — the WASM build
+//! pipelines and their size gates.
 //!
-//! The `cyrs-wasm` pipeline:
+//! Both artifacts go through the same steps: `cargo build --release` for
+//! `wasm32-unknown-unknown`, `wasm-bindgen`, `wasm-opt -Os`, `brotli -q 11`,
+//! then a cap on the compressed size. What differs is in [`Artifact`].
 //!
-//! 1. `cargo build -p cyrs-wasm --target wasm32-unknown-unknown --release`
-//! 2. `wasm-bindgen --target web --out-dir <pkg> <artifact>.wasm`
-//! 3. `wasm-opt -Os <pkg>/cyrs_wasm_bg.wasm -o <pkg>/cyrs_wasm_bg.wasm`
-//! 4. `brotli -q 11 <pkg>/cyrs_wasm_bg.wasm -o <pkg>/cyrs_wasm_bg.wasm.br`
-//!
-//! The `cyrs-lsp` (LSP-Web) pipeline is a sibling with a different
-//! target directory, `--target no-modules` for use inside a classic
-//! Dedicated Worker, the `web-lsp` feature enabled, and a looser 3 MB
-//! brotli cap (spec 0004 §7).
-//!
-//! Each step is best-effort: a missing binary (`wasm-bindgen`,
-//! `wasm-opt`, `brotli`) is a skip with a clear message, not a failure —
-//! local developers should not be blocked by toolchain gaps.  The
-//! nightly CI workflow (`.github/workflows/nightly-benches.yml`)
-//! installs every required tool and treats the skip path as a failure
-//! so the size gate holds in aggregate.
-//!
-//! `wasm-smoke` is identical except it drives `wasm-pack test`
-//! (feature-gated behind `wasm-smoke` in `cyrs-wasm/Cargo.toml`) and
-//! again is a skip if `wasm-pack` is not on PATH.
-//!
-//! The gate: when the full pipeline runs, the brotli-compressed
-//! artifact must be ≤ 2 MB for cyrs-wasm (spec 0004 §4.2) and ≤ 3 MB
-//! for cyrs-lsp (spec 0004 §7, looser because LSP carries
-//! lsp-types).
-
-#![allow(clippy::uninlined_format_args)]
+//! A missing tool skips the rest of the pipeline locally and is an error
+//! in CI (see [`crate::missing_tool`]), so the nightly size gate cannot
+//! pass by not running.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 
-/// Spec 0004 §4.2 — brotli-compressed artifact size cap.  The CI gate
-/// fails if the produced `.wasm.br` crosses this.
-const SIZE_LIMIT_BYTES: u64 = 2 * 1024 * 1024;
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
+const MIB: u64 = 1024 * 1024;
 
-/// Spec 0004 §7 — brotli-compressed size cap for the LSP-Web artifact.
-/// Looser than the agent cap because `cyrs-lsp` carries `lsp-types`
-/// (a large generated-from-JSON-schema crate) on top of the same
-/// analysis pipeline.
-const LSP_SIZE_LIMIT_BYTES: u64 = 3 * 1024 * 1024;
+/// What rustc enables for `wasm32-unknown-unknown` by default. `wasm-opt`
+/// assumes the 2017 MVP unless told, and rejects the module; it cannot read
+/// the module's own feature list because the release profile strips it.
+const WASM_FEATURES: [&str; 6] = [
+    "--enable-bulk-memory",
+    "--enable-multivalue",
+    "--enable-mutable-globals",
+    "--enable-nontrapping-float-to-int",
+    "--enable-reference-types",
+    "--enable-sign-ext",
+];
 
-/// `wasm-build` — compile the cdylib + run `wasm-bindgen`.  Skips (prints
-/// a notice, returns Ok) when tooling is missing locally so that the
-/// gate does not block developers without the wasm toolchain installed.
-pub fn build() -> Result<()> {
-    let workspace = workspace_root();
-    run_cargo_wasm(&workspace)?;
-    let Some(bindgen) = which("wasm-bindgen") else {
-        println!(
-            "==> wasm-bindgen not on PATH.  Install with:\n\
-             \tcargo install wasm-bindgen-cli --locked\n\
-             [xtask wasm-build] skipping JS wrapper generation"
-        );
-        return Ok(());
-    };
-    let pkg_dir = workspace.join("crates/cyrs-wasm/pkg");
-    std::fs::create_dir_all(&pkg_dir)?;
-    let wasm_path = workspace
-        .join("target")
-        .join("wasm32-unknown-unknown")
-        .join("release")
-        .join("cyrs_wasm.wasm");
-    if !wasm_path.is_file() {
-        bail!("wasm artifact not found at {}", wasm_path.display());
-    }
-    println!(
-        "==> wasm-bindgen --target web --out-dir {} {}",
-        pkg_dir.display(),
-        wasm_path.display()
-    );
-    let status = Command::new(&bindgen)
-        .args([
-            "--target",
-            "web",
-            "--out-dir",
-            &pkg_dir.display().to_string(),
-            &wasm_path.display().to_string(),
-        ])
-        .status()
-        .map_err(|e| anyhow!("failed to spawn wasm-bindgen: {e}"))?;
-    if !status.success() {
-        bail!("wasm-bindgen exited with {}", status);
-    }
-    Ok(())
+/// One wasm deliverable and how it is packaged.
+struct Artifact {
+    /// Extra `cargo build` arguments, starting with the package.
+    cargo_args: &'static [&'static str],
+    /// File stem of the cdylib, which `wasm-bindgen` keeps.
+    stem: &'static str,
+    /// `wasm-bindgen --target`.
+    bindgen_target: &'static str,
+    /// Output directory, relative to the workspace root.
+    out_dir: &'static str,
+    /// Cap on the brotli-compressed size.
+    size_limit: u64,
 }
 
-/// `wasm-size` — full pipeline + size gate.  Runs `wasm-build`,
-/// optionally post-processes with `wasm-opt`, brotli-compresses, and
-/// enforces spec 0004 §4.2 (≤ 2 MB brotli).  Missing optional tools
-/// yield a skip, not a failure.
-pub fn size() -> Result<()> {
-    build()?;
-    let workspace = workspace_root();
-    let pkg_dir = workspace.join("crates/cyrs-wasm/pkg");
-    let bg = pkg_dir.join("cyrs_wasm_bg.wasm");
-    if !bg.is_file() {
-        println!(
-            "[xtask wasm-size] no {} on disk (wasm-bindgen skipped); \
-             cannot run size gate.",
-            bg.display()
-        );
-        return Ok(());
-    }
+/// The agent API. Size cap: spec 0004 §4.2.
+const AGENT: Artifact = Artifact {
+    cargo_args: &["-p", "cyrs-wasm"],
+    stem: "cyrs_wasm",
+    bindgen_target: "web",
+    out_dir: "crates/cyrs-wasm/pkg",
+    size_limit: 2 * MIB,
+};
 
-    if let Some(opt) = which("wasm-opt") {
-        println!("==> wasm-opt -Os {} -o {}", bg.display(), bg.display());
-        let status = Command::new(&opt)
-            .args([
-                "-Os",
-                &bg.display().to_string(),
-                "-o",
-                &bg.display().to_string(),
-            ])
-            .status()
-            .map_err(|e| anyhow!("failed to spawn wasm-opt: {e}"))?;
-        if !status.success() {
-            bail!("wasm-opt exited with {}", status);
-        }
-    } else {
-        println!(
-            "==> wasm-opt not on PATH (install binaryen).  Skipping -Os\n\
-             pass; the size gate still runs on the unoptimised artifact."
-        );
-    }
-
-    let Some(brotli) = which("brotli") else {
-        println!(
-            "==> brotli not on PATH.  Install via your package manager\n\
-             (brew install brotli, apt-get install brotli).  Size gate skipped."
-        );
-        return Ok(());
-    };
-    let br = pkg_dir.join("cyrs_wasm_bg.wasm.br");
-    if br.exists() {
-        std::fs::remove_file(&br)?;
-    }
-    println!("==> brotli -q 11 -o {} {}", br.display(), bg.display());
-    let status = Command::new(&brotli)
-        .args([
-            "-q",
-            "11",
-            "-o",
-            &br.display().to_string(),
-            &bg.display().to_string(),
-        ])
-        .status()
-        .map_err(|e| anyhow!("failed to spawn brotli: {e}"))?;
-    if !status.success() {
-        bail!("brotli exited with {}", status);
-    }
-
-    let size = std::fs::metadata(&br)?.len();
-    println!(
-        "==> {} brotli-compressed: {size} bytes (limit {SIZE_LIMIT_BYTES})",
-        br.display()
-    );
-    if size > SIZE_LIMIT_BYTES {
-        bail!(
-            "cyrs-wasm brotli artifact {size} bytes exceeds 2 MB cap ({SIZE_LIMIT_BYTES} bytes) — see spec 0004 §4.2"
-        );
-    }
-    println!("[xtask wasm-size] OK");
-    Ok(())
-}
-
-/// `wasm-smoke` — drive `wasm-pack test --headless --chrome` behind the
-/// `wasm-smoke` feature so CI runners without the wasm toolchain do not
-/// regress the gate.  Spec 0004 §10.1.  Missing `wasm-pack` is a skip.
-pub fn smoke() -> Result<()> {
-    let Some(wasm_pack) = which("wasm-pack") else {
-        println!(
-            "==> wasm-pack not on PATH.  Install with:\n\
-             \tcargo install wasm-pack --locked\n\
-             [xtask wasm-smoke] skipped"
-        );
-        return Ok(());
-    };
-    let workspace = workspace_root();
-    let crate_dir = workspace.join("crates/cyrs-wasm");
-    println!(
-        "==> (cd {} && wasm-pack test --headless --chrome --features wasm-smoke)",
-        crate_dir.display()
-    );
-    let status = Command::new(&wasm_pack)
-        .current_dir(&crate_dir)
-        .args(["test", "--headless", "--chrome", "--features", "wasm-smoke"])
-        .status()
-        .map_err(|e| anyhow!("failed to spawn wasm-pack: {e}"))?;
-    if !status.success() {
-        bail!("wasm-pack test exited with {}", status);
-    }
-    Ok(())
-}
-
-/// `lsp-web-build` — compile + bundle `cyrs-lsp` with the `web-lsp`
-/// feature and enforce the §7 size gate.  Sibling to `wasm-build` /
-/// `wasm-size`; see the module-level docstring for the pipeline shape.
+/// The language server for the demo page. Size cap: spec 0004 §7, looser
+/// because it carries `lsp-types`.
 ///
-/// The wasm-bindgen target is `no-modules` because the `cyrs-lsp`
-/// Worker is a classic `DedicatedWorkerGlobalScope` — `type: "module"`
-/// workers do not honour wasm-bindgen's module-output shape on every
-/// browser we care about (spec 0004 §11).  The artifact lands under
-/// `demo/web/pkg-lsp/` so the demo page (`demo/web/main.js`) can swap
-/// between agent-wasm and lsp-wasm modes via the radio toggle.
+/// `no-modules` because the worker is a classic `DedicatedWorkerGlobalScope`:
+/// `type: "module"` workers do not honour wasm-bindgen's module output on
+/// every browser we care about (spec 0004 §11).
+const LSP_WEB: Artifact = Artifact {
+    cargo_args: &["-p", "cyrs-lsp", "--features", "web-lsp"],
+    stem: "cyrs_lsp",
+    bindgen_target: "no-modules",
+    out_dir: "demo/web/pkg-lsp",
+    size_limit: 3 * MIB,
+};
+
+/// `wasm-build`: compile the agent artifact and generate its JS wrapper.
+///
+/// # Errors
+///
+/// When a build step fails, or a tool is missing in CI.
+pub fn build() -> Result<()> {
+    AGENT.build().map(drop)
+}
+
+/// `wasm-size`: build the agent artifact and enforce its size cap.
+///
+/// # Errors
+///
+/// When a build step fails, the cap is exceeded, or a tool is missing in CI.
+pub fn size() -> Result<()> {
+    AGENT.build_and_check_size()
+}
+
+/// `lsp-web-build`: build the LSP-Web artifact and enforce its size cap.
+///
+/// # Errors
+///
+/// When a build step fails, the cap is exceeded, or a tool is missing in CI.
 pub fn lsp_web_build() -> Result<()> {
-    let workspace = workspace_root();
-    run_cargo_wasm_lsp(&workspace)?;
+    LSP_WEB.build_and_check_size()
+}
 
-    let Some(bindgen) = which("wasm-bindgen") else {
-        println!(
-            "==> wasm-bindgen not on PATH.  Install with:\n\
-             \tcargo install wasm-bindgen-cli --locked\n\
-             [xtask lsp-web-build] skipping JS wrapper generation"
-        );
-        return Ok(());
-    };
-    let pkg_dir = workspace.join("demo/web/pkg-lsp");
-    std::fs::create_dir_all(&pkg_dir)?;
-    let wasm_path = workspace
-        .join("target")
-        .join("wasm32-unknown-unknown")
-        .join("release")
-        .join("cyrs_lsp.wasm");
-    if !wasm_path.is_file() {
-        bail!("lsp wasm artifact not found at {}", wasm_path.display());
+/// `wasm-smoke`: `wasm-pack test --headless --chrome` (spec 0004 §10.1).
+///
+/// # Errors
+///
+/// When the tests fail, or `wasm-pack` is missing in CI.
+pub fn smoke() -> Result<()> {
+    if !on_path("wasm-pack") {
+        return crate::missing_tool("wasm-pack", "cargo install wasm-pack --locked");
     }
-    println!(
-        "==> wasm-bindgen --target no-modules --out-dir {} {}",
-        pkg_dir.display(),
-        wasm_path.display()
-    );
-    let status = Command::new(&bindgen)
-        .args([
-            "--target",
-            "no-modules",
-            "--out-dir",
-            &pkg_dir.display().to_string(),
-            &wasm_path.display().to_string(),
-        ])
-        .status()
-        .map_err(|e| anyhow!("failed to spawn wasm-bindgen: {e}"))?;
-    if !status.success() {
-        bail!("wasm-bindgen exited with {}", status);
-    }
+    run(Command::new("wasm-pack")
+        .current_dir(workspace_root().join("crates/cyrs-wasm"))
+        .args(["test", "--headless", "--chrome", "--features", "wasm-smoke"]))
+}
 
-    // Optional -Os + brotli pass, mirrors `size()` above but with the
-    // LSP-Web limit.
-    let bg = pkg_dir.join("cyrs_lsp_bg.wasm");
-    if !bg.is_file() {
-        println!(
-            "[xtask lsp-web-build] no {} on disk (wasm-bindgen skipped); \
-             cannot run size gate.",
-            bg.display()
-        );
-        return Ok(());
-    }
-
-    if let Some(opt) = which("wasm-opt") {
-        println!("==> wasm-opt -Os {} -o {}", bg.display(), bg.display());
-        let status = Command::new(&opt)
-            .args([
-                "-Os",
-                &bg.display().to_string(),
-                "-o",
-                &bg.display().to_string(),
-            ])
-            .status()
-            .map_err(|e| anyhow!("failed to spawn wasm-opt: {e}"))?;
-        if !status.success() {
-            bail!("wasm-opt exited with {}", status);
+impl Artifact {
+    /// Compile and bindgen. Returns the bound `.wasm`, or `None` when a
+    /// missing tool ended the pipeline early.
+    fn build(&self) -> Result<Option<PathBuf>> {
+        let root = workspace_root();
+        if !wasm_target_installed()? {
+            crate::missing_tool(WASM_TARGET, &format!("rustup target add {WASM_TARGET}"))?;
+            return Ok(None);
         }
-    } else {
-        println!(
-            "==> wasm-opt not on PATH (install binaryen).  Skipping -Os\n\
-             pass; the LSP-Web size gate still runs on the unoptimised artifact."
-        );
+        run(Command::new("cargo")
+            .current_dir(&root)
+            .args(["build", "--release", "--target", WASM_TARGET])
+            .args(self.cargo_args))?;
+
+        if !on_path("wasm-bindgen") {
+            crate::missing_tool("wasm-bindgen", "cargo install wasm-bindgen-cli --locked")?;
+            return Ok(None);
+        }
+        let out_dir = root.join(self.out_dir);
+        std::fs::create_dir_all(&out_dir)?;
+        let target_dir =
+            std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+        run(Command::new("wasm-bindgen")
+            .args(["--target", self.bindgen_target, "--out-dir"])
+            .arg(&out_dir)
+            .arg(
+                target_dir
+                    .join(WASM_TARGET)
+                    .join("release")
+                    .join(self.stem)
+                    .with_extension("wasm"),
+            ))?;
+        Ok(Some(out_dir.join(format!("{}_bg.wasm", self.stem))))
     }
 
-    let Some(brotli) = which("brotli") else {
-        println!(
-            "==> brotli not on PATH.  Install via your package manager\n\
-             (brew install brotli, apt-get install brotli).  LSP-Web size gate skipped."
-        );
-        return Ok(());
-    };
-    let br = pkg_dir.join("cyrs_lsp_bg.wasm.br");
-    if br.exists() {
-        std::fs::remove_file(&br)?;
+    fn build_and_check_size(&self) -> Result<()> {
+        let Some(wasm) = self.build()? else {
+            return Ok(());
+        };
+        for (tool, install) in [
+            ("wasm-opt", "your package manager (binaryen)"),
+            ("brotli", "your package manager"),
+        ] {
+            if !on_path(tool) {
+                return crate::missing_tool(tool, install);
+            }
+        }
+        run(Command::new("wasm-opt")
+            .arg("-Os")
+            .args(WASM_FEATURES)
+            .arg(&wasm)
+            .arg("-o")
+            .arg(&wasm))?;
+        let compressed = wasm.with_extension("wasm.br");
+        run(Command::new("brotli")
+            .args(["--force", "-q", "11", "-o"])
+            .arg(&compressed)
+            .arg(&wasm))?;
+
+        let size = std::fs::metadata(&compressed)?.len();
+        let limit = self.size_limit;
+        println!("==> {}: {size} bytes (limit {limit})", compressed.display());
+        if size > limit {
+            bail!("{} is {size} bytes, over the {limit} cap", self.stem);
+        }
+        Ok(())
     }
-    println!("==> brotli -q 11 -o {} {}", br.display(), bg.display());
-    let status = Command::new(&brotli)
-        .args([
-            "-q",
-            "11",
-            "-o",
-            &br.display().to_string(),
-            &bg.display().to_string(),
-        ])
-        .status()
-        .map_err(|e| anyhow!("failed to spawn brotli: {e}"))?;
+}
+
+/// Is the wasm32 standard library installed for the active toolchain?
+fn wasm_target_installed() -> Result<bool> {
+    let output = Command::new("rustc")
+        .args(["--print", "target-libdir", "--target", WASM_TARGET])
+        .output()
+        .context("spawning rustc")?;
+    let dir = String::from_utf8_lossy(&output.stdout);
+    Ok(output.status.success() && Path::new(dir.trim()).is_dir())
+}
+
+/// Does `prog --version` run?
+fn on_path(prog: &str) -> bool {
+    Command::new(prog)
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// Echo and run a command, inheriting stdio.
+fn run(cmd: &mut Command) -> Result<()> {
+    println!("==> {cmd:?}");
+    let status = cmd.status().map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => anyhow::anyhow!("{cmd:?}: not found on PATH"),
+        _ => err.into(),
+    })?;
     if !status.success() {
-        bail!("brotli exited with {}", status);
+        bail!("{cmd:?} exited with {status}");
     }
-
-    let size = std::fs::metadata(&br)?.len();
-    println!(
-        "==> {} brotli-compressed: {size} bytes (limit {LSP_SIZE_LIMIT_BYTES})",
-        br.display()
-    );
-    if size > LSP_SIZE_LIMIT_BYTES {
-        bail!(
-            "cyrs-lsp (web-lsp) brotli artifact {size} bytes exceeds 3 MB cap ({LSP_SIZE_LIMIT_BYTES} bytes) — see spec 0004 §7"
-        );
-    }
-    println!("[xtask lsp-web-build] OK");
     Ok(())
-}
-
-/// Invoke `cargo build -p cyrs-wasm --target wasm32-unknown-unknown --release`.
-/// A missing `wasm32-unknown-unknown` target is reported with a clear
-/// install hint and returns Ok — local developers should not be forced
-/// to install the wasm32 target to run the gate.
-fn run_cargo_wasm(workspace: &Path) -> Result<()> {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(workspace).args([
-        "build",
-        "-p",
-        "cyrs-wasm",
-        "--target",
-        "wasm32-unknown-unknown",
-        "--release",
-    ]);
-    println!("==> cargo build -p cyrs-wasm --target wasm32-unknown-unknown --release");
-    let output = cmd
-        .output()
-        .map_err(|e| anyhow!("failed to spawn cargo: {e}"))?;
-    // Replay stderr/stdout so cargo's own errors reach the caller.
-    io::Write::write_all(&mut io::stderr(), &output.stderr).ok();
-    io::Write::write_all(&mut io::stdout(), &output.stdout).ok();
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("toolchain is not installed")
-        || stderr.contains("target may not be installed")
-        || stderr.contains("can't find crate for `core`")
-    {
-        println!(
-            "==> wasm32-unknown-unknown target not installed.  Install with:\n\
-             \trustup target add wasm32-unknown-unknown\n\
-             [xtask wasm-*] skipping wasm build"
-        );
-        return Ok(());
-    }
-    bail!(
-        "cargo build for cyrs-wasm (wasm32) exited with {}",
-        output.status
-    );
-}
-
-/// LSP-Web sibling: `cargo build -p cyrs-lsp --features web-lsp
-/// --target wasm32-unknown-unknown --release`.  Mirrors
-/// [`run_cargo_wasm`]'s missing-target handling so local developers
-/// without the wasm toolchain get a skip rather than a gate failure.
-fn run_cargo_wasm_lsp(workspace: &Path) -> Result<()> {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(workspace).args([
-        "build",
-        "-p",
-        "cyrs-lsp",
-        "--features",
-        "web-lsp",
-        "--target",
-        "wasm32-unknown-unknown",
-        "--release",
-    ]);
-    println!(
-        "==> cargo build -p cyrs-lsp --features web-lsp --target wasm32-unknown-unknown --release"
-    );
-    let output = cmd
-        .output()
-        .map_err(|e| anyhow!("failed to spawn cargo: {e}"))?;
-    io::Write::write_all(&mut io::stderr(), &output.stderr).ok();
-    io::Write::write_all(&mut io::stdout(), &output.stdout).ok();
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("toolchain is not installed")
-        || stderr.contains("target may not be installed")
-        || stderr.contains("can't find crate for `core`")
-    {
-        println!(
-            "==> wasm32-unknown-unknown target not installed.  Install with:\n\
-             \trustup target add wasm32-unknown-unknown\n\
-             [xtask lsp-web-build] skipping wasm build"
-        );
-        return Ok(());
-    }
-    bail!(
-        "cargo build for cyrs-lsp (wasm32 --features web-lsp) exited with {}",
-        output.status
-    );
-}
-
-/// Locate `prog` on PATH.  Returns `None` if `--version` cannot be
-/// invoked successfully.
-fn which(prog: &str) -> Option<PathBuf> {
-    let output = Command::new(prog).arg("--version").output().ok()?;
-    if output.status.success() {
-        Some(PathBuf::from(prog))
-    } else {
-        None
-    }
 }
 
 /// Workspace root, resolved relative to this crate.
 fn workspace_root() -> PathBuf {
-    let crate_manifest = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map_or_else(|| std::env::current_dir().expect("cwd"), PathBuf::from);
-    // xtask/Cargo.toml lives at <root>/xtask/Cargo.toml
-    crate_manifest
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .map_or_else(|| crate_manifest.clone(), PathBuf::from)
+        .expect("xtask lives in the workspace")
+        .to_path_buf()
 }

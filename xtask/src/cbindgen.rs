@@ -8,10 +8,8 @@
 //! diffs the two files byte-for-byte, and exits 1 on drift (the
 //! `SemVer`-critical gate invariant).
 //!
-//! Missing `cbindgen` on PATH is a **skip** in generate mode (the local
-//! developer can still use the committed header) and a clear-error
-//! failure in `--check` mode (the CI runner has cbindgen installed;
-//! an unexpected miss means the toolchain drift should be investigated).
+//! Missing `cbindgen` on PATH is a skip locally and an error in CI (see
+//! [`crate::missing_tool`]).
 
 #![allow(clippy::uninlined_format_args)]
 
@@ -28,18 +26,7 @@ pub fn run(check: bool) -> Result<()> {
     let committed = crate_dir.join("include/cypher.h");
 
     let Some(cbindgen) = which("cbindgen") else {
-        // Missing cbindgen is treated as a skip in both modes so local
-        // developers are not blocked by toolchain gaps (mirrors the
-        // wasm xtask's policy).  CI runners install cbindgen and treat
-        // the skip path as a failure, so the SemVer-critical header
-        // contract still holds in aggregate.
-        println!(
-            "==> cbindgen not on PATH.  Install with:\n\
-             \tcargo install cbindgen --locked\n\
-             [xtask cbindgen{mode}] skipped",
-            mode = if check { " --check" } else { "" },
-        );
-        return Ok(());
+        return crate::missing_tool("cbindgen", "cargo install cbindgen --locked");
     };
 
     // Target path: on --check, generate into a tempfile; otherwise write

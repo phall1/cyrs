@@ -17,3 +17,18 @@ pub mod codegen;
 pub mod gql_rules;
 pub mod tree_sitter_parity;
 pub mod wasm;
+
+/// A developer tool is missing. Locally that skips the step, so nobody
+/// needs the whole toolchain to commit; in CI it is an error, because a
+/// gate that skips is a gate that passes.
+///
+/// # Errors
+///
+/// When the `CI` environment variable is set.
+pub fn missing_tool(tool: &str, install: &str) -> anyhow::Result<()> {
+    if std::env::var_os("CI").is_some() {
+        anyhow::bail!("`{tool}` is required in CI but was not found");
+    }
+    println!("==> `{tool}` not found, skipping. Install with: {install}");
+    Ok(())
+}
