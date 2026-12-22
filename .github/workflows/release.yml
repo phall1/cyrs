@@ -58,21 +58,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # release-plz needs full history to compute changelog diffs.
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup
         with:
-          toolchain: "1.94"
-
-      - name: Cache cargo registry / build
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release
+          components: rustfmt,clippy
+          tools: cargo-deny,cbindgen
 
       - name: Verify workspace metadata parses
         run: cargo metadata --format-version 1 >/dev/null

@@ -1,469 +1,191 @@
-# CI for the cyrs workspace (spec 0001 §17.15).
+# Every gate a change must pass (spec 0001 §17). Long runs are in nightly.yml
+# and weekly.yml.
 #
-# Matrix dimensions (§17.15):
-#   toolchain : stable | beta | nightly
-#   os        : ubuntu-latest (x86_64) | ubuntu-latest-arm (aarch64)
-#             | macos-15-intel (x86_64)  | macos-15 (aarch64, Apple Silicon)
-#             | windows-latest (x86_64)
-#   features  : default | no-default-features | lsp-only | fmt-only | schema-only
-#
-# Policy (§17.15):
-#   - nightly is non-blocking (continue-on-error: true)
-#   - stable + beta are fully blocking
-#   - clippy / rustfmt / doc run at -D warnings
-#   - cargo-audit + cargo-deny are in a separate supply-chain job (bead cy-fju)
-
+# No `schedule` trigger here: GitHub disables a whole workflow, pushes and
+# pull requests included, once its repository has been quiet for 60 days.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
-# Cancel superseded PR runs so pushing twice in quick succession only runs
-# the latest commit to completion. Main-branch runs are NOT cancelled —
-# they're rare (only on merge) and may produce artifacts (bench baseline,
-# coverage upload) that subsequent PRs depend on.
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the implicit default lacks
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
-  RUSTDOCFLAGS: "-D warnings"
+  CARGO_PROFILE_DEV_DEBUG: "0" # smaller caches, faster links
 
 jobs:
-  # ---------------------------------------------------------------
-  # Fast signal: fmt + clippy on one leg
-  # ---------------------------------------------------------------
+  # `!cancelled()`: one failing check does not hide the others.
   lint:
-    name: fmt + clippy
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
-      # `missing_docs` was promoted to `deny` in cy-p47 — no suppression
-      # here any more.  If a PR introduces a new `pub` item without a
-      # rustdoc, the build fails.
-      - name: cargo clippy
+          components: rustfmt,clippy
+          tools: cargo-deny,cargo-audit,cbindgen
+      - run: cargo fmt --all --check
+      - if: ${{ !cancelled() }}
+        run: cargo xtask check
+      - if: ${{ !cancelled() }}
+        run: cargo deny check
+      - if: ${{ !cancelled() }}
+        run: cargo audit
+      - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo xtask doc
 
-  # ---------------------------------------------------------------
-  # Grammar <-> recovery.md coverage invariant (spec §4.3, §17.18)
-  # ---------------------------------------------------------------
-  check-recovery:
-    name: check-recovery (spec §4.3)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: cargo xtask check-recovery
-        run: cargo run -p xtask -- check-recovery
-
-  # ---------------------------------------------------------------
-  # Non-coupling gate (spec §2.C1, §2.C2)
-  # ---------------------------------------------------------------
-  non-coupling:
-    name: non-coupling gate (spec §2)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: run denylist script
-        run: bash scripts/check-noncoupling.sh
-
-  # ---------------------------------------------------------------
-  # Changelog gate: every crate + workspace root has a well-formed
-  # CHANGELOG.md (spec §18, bead cy-urk).
-  # ---------------------------------------------------------------
-  check-changelogs:
-    name: check-changelogs (spec §18)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: cargo xtask check-changelogs
-        run: cargo run -p xtask -- check-changelogs
-
-  # ---------------------------------------------------------------
-  # Diagnostic-code registry gate: every DiagCode::E1001-style
-  # reference in crates/**/*.rs must be registered in
-  # cyrs-diag/src/codes.rs (spec §10.2, bead cy-wnm).
-  # ---------------------------------------------------------------
-  check-diag-codes:
-    name: check-diag-codes (spec §10.2)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: cargo xtask check-diag-codes
-        run: cargo run -p xtask -- check-diag-codes
-
-  # ---------------------------------------------------------------
-  # Full CI matrix (spec §17.15):
-  #   toolchain × OS × feature-set
-  #
-  # The "default" feature set runs `cargo test`; all other feature
-  # sets run `cargo check` (they test compilation in isolation).
-  #
-  # Nightly legs are non-blocking per §17.15 policy.
-  #
-  # ARM runners:
-  #   ubuntu-latest-arm  — GitHub-hosted Linux aarch64
-  #   macos-15           — Apple M1 (aarch64); macos-15-intel is x86_64
-  # ---------------------------------------------------------------
-  matrix:
-    name: >-
-      ${{ matrix.toolchain }} / ${{ matrix.os }} / ${{ matrix.features }}
+  # Linux on the pinned toolchain is the `coverage` job. Toolchain and OS do
+  # not interact here, so each value of either is covered once.
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.toolchain || 'pinned' }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     continue-on-error: ${{ matrix.toolchain == 'nightly' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # ── stable × ubuntu-latest (x86_64) ────────────────────
-          - { toolchain: stable,  os: ubuntu-latest,     features: default             }
-          - { toolchain: stable,  os: ubuntu-latest,     features: no-default-features }
-          - { toolchain: stable,  os: ubuntu-latest,     features: lsp-only            }
-          - { toolchain: stable,  os: ubuntu-latest,     features: fmt-only            }
-          - { toolchain: stable,  os: ubuntu-latest,     features: schema-only         }
-          # ── (ubuntu-latest-arm rows dropped — paid-tier runner not
-          #    available on this repo's plan; aarch64 Linux coverage is
-          #    deferred until a self-hosted runner is provisioned.
-          #    aarch64 coverage is still exercised on macos-15.)
-          # ── stable × macos-15-intel (x86_64) ─────────────────────
-          - { toolchain: stable,  os: macos-15-intel,    features: default             }
-          - { toolchain: stable,  os: macos-15-intel,    features: no-default-features }
-          - { toolchain: stable,  os: macos-15-intel,    features: lsp-only            }
-          - { toolchain: stable,  os: macos-15-intel,    features: fmt-only            }
-          - { toolchain: stable,  os: macos-15-intel,    features: schema-only         }
-          # ── stable × macos-15 (aarch64 / Apple Silicon) ────────
-          - { toolchain: stable,  os: macos-15,          features: default             }
-          - { toolchain: stable,  os: macos-15,          features: no-default-features }
-          - { toolchain: stable,  os: macos-15,          features: lsp-only            }
-          - { toolchain: stable,  os: macos-15,          features: fmt-only            }
-          - { toolchain: stable,  os: macos-15,          features: schema-only         }
-          # ── stable × windows-latest (x86_64) ───────────────────
-          - { toolchain: stable,  os: windows-latest,    features: default             }
-          - { toolchain: stable,  os: windows-latest,    features: no-default-features }
-          - { toolchain: stable,  os: windows-latest,    features: lsp-only            }
-          - { toolchain: stable,  os: windows-latest,    features: fmt-only            }
-          - { toolchain: stable,  os: windows-latest,    features: schema-only         }
-          # ── beta × ubuntu-latest (x86_64) ──────────────────────
-          - { toolchain: beta,    os: ubuntu-latest,     features: default             }
-          - { toolchain: beta,    os: ubuntu-latest,     features: no-default-features }
-          - { toolchain: beta,    os: ubuntu-latest,     features: lsp-only            }
-          - { toolchain: beta,    os: ubuntu-latest,     features: fmt-only            }
-          - { toolchain: beta,    os: ubuntu-latest,     features: schema-only         }
-          # ── (beta × ubuntu-latest-arm rows dropped: see stable note above)
-          # ── beta × macos-15-intel (x86_64) ───────────────────────
-          - { toolchain: beta,    os: macos-15-intel,    features: default             }
-          - { toolchain: beta,    os: macos-15-intel,    features: no-default-features }
-          - { toolchain: beta,    os: macos-15-intel,    features: lsp-only            }
-          - { toolchain: beta,    os: macos-15-intel,    features: fmt-only            }
-          - { toolchain: beta,    os: macos-15-intel,    features: schema-only         }
-          # ── beta × macos-15 (aarch64) ──────────────────────────
-          - { toolchain: beta,    os: macos-15,          features: default             }
-          - { toolchain: beta,    os: macos-15,          features: no-default-features }
-          - { toolchain: beta,    os: macos-15,          features: lsp-only            }
-          - { toolchain: beta,    os: macos-15,          features: fmt-only            }
-          - { toolchain: beta,    os: macos-15,          features: schema-only         }
-          # ── beta × windows-latest (x86_64) ─────────────────────
-          - { toolchain: beta,    os: windows-latest,    features: default             }
-          - { toolchain: beta,    os: windows-latest,    features: no-default-features }
-          - { toolchain: beta,    os: windows-latest,    features: lsp-only            }
-          - { toolchain: beta,    os: windows-latest,    features: fmt-only            }
-          - { toolchain: beta,    os: windows-latest,    features: schema-only         }
-          # ── nightly × ubuntu-latest (x86_64) — non-blocking ────
-          - { toolchain: nightly, os: ubuntu-latest,     features: default             }
-          - { toolchain: nightly, os: ubuntu-latest,     features: no-default-features }
-          - { toolchain: nightly, os: ubuntu-latest,     features: lsp-only            }
-          - { toolchain: nightly, os: ubuntu-latest,     features: fmt-only            }
-          - { toolchain: nightly, os: ubuntu-latest,     features: schema-only         }
-          # ── (nightly × ubuntu-latest-arm rows dropped: see stable note above)
-          # ── nightly × macos-15-intel — non-blocking ──────────────
-          - { toolchain: nightly, os: macos-15-intel,    features: default             }
-          - { toolchain: nightly, os: macos-15-intel,    features: no-default-features }
-          - { toolchain: nightly, os: macos-15-intel,    features: lsp-only            }
-          - { toolchain: nightly, os: macos-15-intel,    features: fmt-only            }
-          - { toolchain: nightly, os: macos-15-intel,    features: schema-only         }
-          # ── nightly × macos-15 — non-blocking ──────────────────
-          - { toolchain: nightly, os: macos-15,          features: default             }
-          - { toolchain: nightly, os: macos-15,          features: no-default-features }
-          - { toolchain: nightly, os: macos-15,          features: lsp-only            }
-          - { toolchain: nightly, os: macos-15,          features: fmt-only            }
-          - { toolchain: nightly, os: macos-15,          features: schema-only         }
-          # ── nightly × windows-latest — non-blocking ────────────
-          - { toolchain: nightly, os: windows-latest,    features: default             }
-          - { toolchain: nightly, os: windows-latest,    features: no-default-features }
-          - { toolchain: nightly, os: windows-latest,    features: lsp-only            }
-          - { toolchain: nightly, os: windows-latest,    features: fmt-only            }
-          - { toolchain: nightly, os: windows-latest,    features: schema-only         }
-
+          - { os: ubuntu-24.04-arm }
+          - { os: macos-15 }
+          - { os: macos-15-intel }
+          - { os: windows-latest }
+          - { os: ubuntu-latest, toolchain: stable }
+          - { os: ubuntu-latest, toolchain: beta }
+          - { os: ubuntu-latest, toolchain: nightly }
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
           toolchain: ${{ matrix.toolchain }}
-
-      # Cache keyed on (os, toolchain) so each combination gets its own
-      # warm cache — avoids cross-contamination between toolchain ABI changes.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-          key: ${{ matrix.os }}-${{ matrix.toolchain }}
-
-      # ── default features: run the full test suite ───────────────
-      - name: cargo test (default features)
-        if: matrix.features == 'default'
-        run: cargo test --workspace --no-fail-fast
-
-      # ── no-default-features: check only (no std entry-points) ──
-      - name: cargo check (no-default-features)
-        if: matrix.features == 'no-default-features'
-        run: cargo check -p cyrs-lang --no-default-features
-
-      # ── lsp-only: check the meta crate lsp-only slice + the LSP binary
-      # cyrs-lsp has no lib target so we verify both the slice feature
-      # on the meta crate and the binary crate itself.
-      - name: cargo check (lsp-only)
-        if: matrix.features == 'lsp-only'
-        run: |
-          cargo check -p cyrs-lang --no-default-features --features lsp-only
-          cargo check -p cyrs-lsp
-
-      # ── fmt-only: check the formatter slice compiles in isolation
-      - name: cargo check (fmt-only)
-        if: matrix.features == 'fmt-only'
-        run: cargo check -p cyrs-lang --no-default-features --features fmt-only
-
-      # ── schema-only: check the schema slice compiles in isolation
-      - name: cargo check (schema-only)
-        if: matrix.features == 'schema-only'
-        run: cargo check -p cyrs-lang --no-default-features --features schema-only
-
-  # ---------------------------------------------------------------
-  # Docs: rustdoc passes at -D warnings (spec §17.15, bead cy-93c)
-  #
-  # `--lib` skips binary crates' docs (which rustdoc can't link from
-  # cleanly without `--document-private-items`).  `-D warnings` is
-  # inherited from the workflow-level RUSTDOCFLAGS env and also set
-  # explicitly here so the job is self-contained / copy-pasteable.
-  # ---------------------------------------------------------------
-  docs:
-    name: rustdoc
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: cargo doc --workspace --no-deps (deny warnings)
-        run: cargo doc --workspace --no-deps --lib
+      # Deny warnings where the compiler is pinned, for platform-only code. A
+      # new release may add lints; that must not turn CI red by itself.
+      - run: cargo test --workspace --all-features --no-fail-fast
         env:
-          RUSTDOCFLAGS: "-D warnings"
+          RUSTFLAGS: ${{ !matrix.toolchain && '-D warnings' || '' }}
 
-  # Coverage (spec §17.9) lives in .github/workflows/coverage.yml (bead cy-1p9).
-  # Miri (spec §17.12) lives in .github/workflows/miri.yml (bead cy-tt1).
-
-  # ---------------------------------------------------------------
-  # Supply chain: cargo-audit + cargo-deny (spec §17.16)
-  #
-  # `cargo-audit` is installed via taiki-e/install-action (binary
-  # release fetch).  `cargo-deny` is run via the canonical
-  # EmbarkStudios action: previous attempts to install the deny
-  # binary through taiki-e/install-action failed in CI with
-  # "no such command: 'deny'".  The action takes care of install +
-  # invocation in one step.
-  # ---------------------------------------------------------------
-  audit:
-    name: cargo audit
+  coverage:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
-        with: { tool: cargo-audit }
-      - name: cargo audit
-        run: cargo audit
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          components: llvm-tools-preview
+          tools: cargo-llvm-cov
+      # Ignored files are catalogues of grammar productions (spec §17.9).
+      - run: >
+          cargo llvm-cov test --workspace --all-features --no-fail-fast
+          --ignore-filename-regex 'crates/cyrs-(ast/src/generated|syntax/src/kind)\.rs'
+          --json --output-path coverage.json
+      # The TCK tests rewrite their reports. A diff is a conformance change:
+      # commit the new report to accept it.
+      - if: ${{ !cancelled() }}
+        run: git diff --exit-code -- crates/cyrs-tck/tck
+      # Line-coverage floors only ever go up, towards the table in §17.9.
+      - name: coverage floors
+        run: |
+          jq -er --slurpfile floors .github/coverage-floors.json '
+            [.data[0].files[]
+              | {crate: (.filename | capture("/crates/(?<c>[^/]+)/src/").c)} + .summary.lines]
+            | group_by(.crate)
+            | map({key: .[0].crate, value: (100 * (map(.covered) | add) / (map(.count) | add))})
+            | from_entries as $got
+            | [$floors[0] | to_entries[] | . + {got: ($got[.key] // 0)}]
+            | (.[] | "\(if .got < .value then "FAIL" else "ok" end)\t\(.key)\t\(.got | floor)% (floor \(.value)%)"),
+              all(.got >= .value)
+          ' coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.json
 
-  deny:
-    name: cargo deny
+  features:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-
-  # ---------------------------------------------------------------
-  # PR gate: fuzz smoke (spec §17.4) — ~60 s per target, 5 targets total.
-  # Non-blocking (continue-on-error) so a new crash doesn't block the
-  # merge of unrelated PRs; nightly run is where new panics are blocking.
-  #
-  # Target pinning (fix/ci-infra-rescue, 2026-05-10):
-  # cargo-fuzz on Linux now defaults to `x86_64-unknown-linux-musl`,
-  # whose stdlib is built with `+crt-static`. ASan (`-Z sanitizer=address`)
-  # is incompatible with statically-linked libc, producing:
-  #   "sanitizer is incompatible with statically linked libc, disable it
-  #    using `-C target-feature=-crt-static`"
-  #   "error[E0463]: can't find crate for `std`"
-  # We pin the build to the GNU target instead, which links libc
-  # dynamically and works with ASan out of the box. Both `cargo fuzz
-  # build` and `cargo fuzz run` need the override; `run` re-builds when
-  # invoked, so omitting it on the run steps would re-trigger the bug.
-  # ---------------------------------------------------------------
-  fuzz-smoke:
-    name: fuzz smoke (5 min)
-    runs-on: ubuntu-latest
-    continue-on-error: true
+    timeout-minutes: 30
     env:
-      # Per the comment above; isolated to this job so the workspace
-      # `RUSTFLAGS: -D warnings` still applies elsewhere.
-      FUZZ_TARGET_TRIPLE: x86_64-unknown-linux-gnu
+      RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
-          components: rust-src
-          targets: x86_64-unknown-linux-gnu
-      - uses: taiki-e/install-action@v2
-        with: { tool: cargo-fuzz }
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-          key: fuzz-smoke
-      - name: build fuzz targets
-        run: |
-          for target in fuzz_lexer fuzz_parser fuzz_formatter fuzz_sema fuzz_plan fuzz_structured_parse fmt_parse_roundtrip; do
-            cargo +nightly fuzz build --target "$FUZZ_TARGET_TRIPLE" "$target"
-          done
-      # Dictionaries (cy-h07): per-target dicts under fuzz/dicts/<target>.dict.
-      # libFuzzer splices these tokens into mutated inputs, raising the
-      # probability of crossing syntactic boundaries that random bytes never
-      # reach. Every byte-level target gets its own.
-      - name: fuzz_lexer (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_lexer fuzz/corpus/fuzz_lexer -- -dict=fuzz/dicts/fuzz_lexer.dict -max_total_time=60
-      - name: fuzz_parser (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_parser fuzz/corpus/fuzz_parser -- -dict=fuzz/dicts/fuzz_parser.dict -max_total_time=60
-      - name: fuzz_formatter (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_formatter fuzz/corpus/fuzz_formatter -- -dict=fuzz/dicts/fuzz_formatter.dict -max_total_time=60
-      - name: fuzz_sema (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_sema fuzz/corpus/fuzz_sema -- -dict=fuzz/dicts/fuzz_sema.dict -max_total_time=60
-      - name: fuzz_plan (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_plan fuzz/corpus/fuzz_plan -- -dict=fuzz/dicts/fuzz_plan.dict -max_total_time=60
-      # Differential fmt↔parse roundtrip (cy-h07, spec §17.3 P17.3.4).
-      - name: fmt_parse_roundtrip (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fmt_parse_roundtrip fuzz/corpus/fmt_parse_roundtrip -- -dict=fuzz/dicts/fmt_parse_roundtrip.dict -max_total_time=60
-      # Grammar-aware target (cy-h07.1) — no dict: its input is an RNG
-      # seed, not source text, so a Cypher dict would be meaningless here.
-      - name: fuzz_structured_parse (60 s)
-        run: cargo +nightly fuzz run --target "$FUZZ_TARGET_TRIPLE" fuzz_structured_parse fuzz/corpus/fuzz_structured_parse -- -max_total_time=60
+          targets: wasm32-unknown-unknown
+          tools: cargo-hack
+      - run: cargo hack check --workspace --feature-powerset
+      - run: cargo check -p cyrs-wasm -p cyrs-lsp --lib --features cyrs-lsp/web-lsp --target wasm32-unknown-unknown
 
-  # ---------------------------------------------------------------
-  # tree-sitter grammar: generate, self-test, and parity-gate against
-  # cyrs TCK v1 (bead cy-od5.1). The grammar lives at the repo root
-  # (tree-sitter-cypher/) as an independent npm/tree-sitter project.
-  # ---------------------------------------------------------------
   tree-sitter:
-    name: tree-sitter grammar + parity
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-      - name: npm install (tree-sitter-cypher)
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm install --no-package-lock --no-audit --no-fund
         working-directory: tree-sitter-cypher
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-package-lock
-          fi
-      - name: tree-sitter generate
-        working-directory: tree-sitter-cypher
-        run: npx tree-sitter generate
-      - name: tree-sitter test
-        working-directory: tree-sitter-cypher
-        run: npx tree-sitter test
-      - name: cargo xtask tree-sitter-parity
-        run: cargo run -p xtask -- tree-sitter-parity
+      - run: cargo xtask tree-sitter-parity # generates and self-tests the grammar first
 
-  # ---------------------------------------------------------------
-  # SemVer gate (cy-2i9.1): cargo-semver-checks on every PR.
-  #
-  # Compares the PR's public API against the base branch; flags any
-  # accidental breaking changes so they can be either fixed (preferred)
-  # or acknowledged in docs/stability.md before merging.  Advisory pre-
-  # first-crates.io-release (no baseline available for most crates);
-  # hard-blocks once we ship 0.1.0.
-  #
-  # Disabled (fix/ci-infra-rescue, 2026-05-10):
-  # `obi1kenobi/cargo-semver-checks-action@v2` resolves the baseline by
-  # pulling the named crates from crates.io.  None of the sixteen cyrs
-  # crates have shipped yet (all 0.0.1, `publish = false`-equivalent),
-  # so the action fails on every PR with:
-  #   "error: failed to retrieve index of crate versions from registry
-  #    Caused by: cyrs-ast not found in registry (crates.io)."
-  # docs/stability.md already documents this as advisory pre-1.0; the
-  # job is left in place (not deleted) so it is trivial to re-enable.
-  #
-  # Reactivation criteria (matching docs/stability.md "1.0 cutover plan"):
-  #   1. First crates.io publish ships (any of the 16 crates at >=0.0.1
-  #      with a real registry baseline), OR
-  #   2. We switch to a baseline-revision flow (e.g. action input
-  #      `baseline-rev: ${{ github.base_ref }}`) and verify it succeeds
-  #      against `main` without registry lookups.
-  # When re-enabling, replace `if: false` with the original
-  # `if: github.event_name == 'pull_request'` guard.
-  # ---------------------------------------------------------------
-  semver-checks:
-    name: cargo-semver-checks
+  bench:
     runs-on: ubuntu-latest
-    if: false
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: obi1kenobi/cargo-semver-checks-action@v2
+      - uses: actions/checkout@v7
         with:
-          package: cyrs-syntax,cyrs-ast,cyrs-hir,cyrs-schema,cyrs-sema,cyrs-diag,cyrs-plan,cyrs-fmt,cyrs-db,cyrs-project,cyrs-lang-services,cyrs-lsp,cyrs-agent,cyrs-cli,cyrs-tck,cyrs-lang
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          workspace: benches
+      - run: >
+          .github/scripts/bench-compare.sh "$BASE"
+          bench_parse bench_format bench_sema bench_plan bench_incremental bench_lsp_completion
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
-  # ---------------------------------------------------------------
-  # MSRV check: spec §18 pins 1.94.
-  # ---------------------------------------------------------------
-  msrv:
-    name: msrv (1.94)
+  fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.94
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
         with:
-          workspaces: ". -> target"
-      - run: cargo check --workspace --all-features
+          toolchain: nightly
+          tools: cargo-fuzz
+          workspace: fuzz
+      - name: replay the corpus
+        run: .github/scripts/fuzz.sh 0
+      # Reports, but does not block: a crash found here is rarely this
+      # change's fault. The nightly run is where new crashes are red.
+      - name: explore
+        continue-on-error: true
+        run: .github/scripts/fuzz.sh 90
+
+  # Needs a baseline build of every crate, and only a pull request has a
+  # reviewer to act on the answer.
+  semver:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          toolchain: stable
+          tools: cargo-semver-checks
+      - run: cargo semver-checks --workspace --baseline-rev "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}

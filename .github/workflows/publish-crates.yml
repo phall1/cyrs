@@ -29,7 +29,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -42,7 +42,9 @@ jobs:
           shared-key: publish-crates
 
       - name: Install cargo-release
-        run: cargo install cargo-release --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-release
 
       - name: Verify workspace metadata parses
         run: cargo metadata --format-version 1 >/dev/null

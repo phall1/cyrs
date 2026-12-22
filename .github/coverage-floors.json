@@ -1,0 +1,16 @@
+{
+  "cyrs-agent": 73,
+  "cyrs-ast": 88,
+  "cyrs-cli": 79,
+  "cyrs-db": 85,
+  "cyrs-diag": 90,
+  "cyrs-fmt": 95,
+  "cyrs-hir": 80,
+  "cyrs-lang-services": 72,
+  "cyrs-lsp": 71,
+  "cyrs-plan": 83,
+  "cyrs-project": 90,
+  "cyrs-schema": 89,
+  "cyrs-sema": 88,
+  "cyrs-syntax": 89
+}

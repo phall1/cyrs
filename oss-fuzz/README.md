@@ -3,7 +3,7 @@
 Artifacts ready for upstream submission to
 [google/oss-fuzz](https://github.com/google/oss-fuzz). Nothing here is
 consumed by cyrs's own CI — our PR-gate fuzz-smoke and nightly 24 h runs
-invoke `cargo fuzz` directly (see `.github/workflows/{ci,fuzz-nightly}.yml`).
+invoke `cargo fuzz` directly (see `.github/scripts/fuzz.sh`).
 
 | File | Purpose |
 |------|---------|

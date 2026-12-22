@@ -54,16 +54,15 @@ Done once, before v0.1.0.  Skip for subsequent releases.
    named `CARGO_REGISTRY_TOKEN`.  The token is consumed only by the
    manual `publish-crates.yml` workflow; release-PR generation never
    publishes to crates.io.
-2. **Protected branch `main`.**  Require PR reviews; enable the
-   `ci / lint`, `ci / test (stable)`, and `semver-checks` status
-   checks as required.
+2. **Protected branch `main`.**  Require PR reviews; the `ci` jobs to
+   require are `lint`, `coverage`, `features`, `bench`, `fuzz`,
+   `tree-sitter`, `semver` and the `test (...)` legs except nightly.
 3. **Release-plz config.**  Default config is fine for pre-1.0;
    `release-plz.toml` at repo root is added only for per-crate
    overrides (e.g. excluding `cyrs-testkit` from the publish pass,
    which Cargo already enforces via `publish = false`).
 4. **`cargo-cyclonedx` installed on the CI runner.**  `sign-release.yml`
-   runs `cargo install cargo-cyclonedx --locked` each invocation; no
-   extra setup needed.
+   installs it; no extra setup needed.
 5. **Sigstore OIDC.**  GitHub Actions already mints the OIDC token
    `sign-release.yml` needs.  Cosign's Fulcio + Rekor endpoints are
    the defaults; no config in this repo.

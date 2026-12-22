@@ -179,29 +179,16 @@ here with:
 
 ## CI gate
 
-`.github/workflows/ci.yml` defines a `semver-checks` job
-(cy-2i9.1) that runs
-[`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks).
-It compares the PR's public API against an `obi1kenobi/cargo-semver-
-checks-action@v2`-resolved baseline.
+The `semver` job in `.github/workflows/ci.yml` runs
+[`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks)
+on every pull request. It builds the public API of the base commit and of
+the pull request, and fails on a breaking change the workspace version
+does not account for. Before 1.0 that means a minor bump: `0.1.x` to
+`0.2.0`. The baseline is the base commit rather than crates.io, so a pull
+request answers only for its own changes.
 
-**Status: disabled (`if: false`) as of fix/ci-infra-rescue.**  The v2
-action resolves the baseline by querying crates.io for each named
-package; because none of the sixteen cyrs crates have shipped to the
-registry yet, the action errors on every PR with `cyrs-ast not found
-in registry (crates.io)`.  The job is left in the workflow so that
-re-enabling it is a one-line change once any of the following holds:
-
-1. **First crates.io publish ships** — any of the 16 crates at
-   `>= 0.0.1` with a real registry baseline.
-2. **Baseline-rev migration** — the action grows (or is switched to)
-   an input that resolves the baseline from a git revision rather
-   than the registry, verified green against `main`.
-
-Either path swaps `if: false` back to
-`if: github.event_name == 'pull_request'`.  Until then the SemVer
-contract is enforced by code review against the `## Stable surfaces`
-list above and the deferred-types note below.
+Direct pushes to `main` are not checked; `release-plz` compares with
+crates.io when it prepares a release.
 
 ## 1.0 cutover plan
 
@@ -227,12 +214,12 @@ bump across all sixteen crates and the CHANGELOG gains a formal
 ## Performance budgets
 
 Cyrs enforces per-benchmark wall-clock budgets on top of the standard
-10% time-regression gate (spec §17.10).  The PR-blocking `bench` workflow
-runs the fast benches (parse, sema, plan, fmt, incremental, lsp-
-completion) against the main-branch baseline; the nightly
-`bench-nightly` workflow runs the heavy 10k-line large-file bench
-against absolute p95 budgets committed to
-`benches/large_file.budget.toml`.
+10% time-regression gate (spec §17.10).  The `bench` job in `ci.yml`
+measures the fast benches (parse, sema, plan, fmt, incremental, lsp-
+completion) at the base commit and at the change, on one runner; the
+`bench` job in `nightly.yml` does the same for the heavy benches
+against last week's `main`, and enforces the absolute p95 budgets
+committed to `benches/large_file.budget.toml`.
 
 ### bench_large_file (cy-y6a.1)
 

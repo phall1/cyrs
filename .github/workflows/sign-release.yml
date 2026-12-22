@@ -64,7 +64,7 @@ jobs:
     name: CycloneDX SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -72,7 +72,9 @@ jobs:
           toolchain: "1.94"
 
       - name: Install cargo-cyclonedx
-        run: cargo install cargo-cyclonedx --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx
 
       - name: Generate workspace SBOM
         run: |
@@ -88,7 +90,7 @@ jobs:
           ls -la sbom-out/
 
       - name: Upload SBOM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cyrs-sbom
           path: sbom-out/
@@ -113,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: sbom
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3

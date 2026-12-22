@@ -142,10 +142,8 @@ Checklist:
       target-specific splice shapes, update the `targets=(…)` array in
       `fuzz/dicts/regen.sh`, and run the script. Commit the regenerated
       `fuzz/dicts/<name>.dict` alongside the extras.
-- [ ] CI: add a `build` loop entry and a `run` step in `.github/workflows/ci.yml`
-      under `fuzz-smoke`. Pass `-dict=fuzz/dicts/<name>.dict` for
-      byte-level targets; omit the dict for structured / RNG-seeded
-      targets.
+- [ ] CI: nothing to do. `.github/scripts/fuzz.sh` runs every target
+      `cargo fuzz list` prints, with its dictionary if one exists.
 - [ ] Table row in `docs/fuzz-runbook.md` (this file) and
       `fuzz/README.md`.
 - [ ] Build locally: `cargo +nightly fuzz build fuzz_<name>`.
@@ -187,9 +185,10 @@ follow-up beads before the fuzz smoke gate can turn blocking.
      reason as above.
 
 The `fuzz_plan` finding was filed + fixed as cy-f2t (see the seed noted
-above). The `fuzz_formatter` finding remains open. Until it lands, the
-PR-gate fuzz-smoke CI step has `continue-on-error: true` (see
-`.github/workflows/ci.yml`) so unrelated PRs don't get blocked.
+above). The `fuzz_formatter` finding remains open. The `fuzz` job in
+`.github/workflows/ci.yml` therefore blocks on building every target and
+replaying its corpus, which is deterministic, and only reports what the
+90-second exploration after it finds. The nightly run is red on any crash.
 
 ## Crash triage playbook
 

@@ -62,7 +62,7 @@ Every method mirrors the agent op of the same name; see the spec 0001
 ## Size budget
 
 Spec 0004 §4.2 caps the brotli-compressed `.wasm` at **2 MB**. Nightly
-CI (`nightly-benches.yml` + `cargo xtask wasm-size`) regenerates the
+CI (`nightly.yml` + `cargo xtask wasm-size`) regenerates the
 artifact end-to-end and fails the build on breach.
 
 ## License

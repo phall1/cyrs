@@ -1,0 +1,118 @@
+# Runs too long for every push: deep fuzzing, Miri, at-scale benches, wasm size.
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Spec §17.4: any new crash is a blocking bug.
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          toolchain: nightly
+          tools: cargo-fuzz
+          workspace: fuzz
+      # Each night starts from everything earlier nights found.
+      - uses: actions/cache@v6
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: .github/scripts/fuzz.sh 2400
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: fuzz/artifacts
+
+  # Spec §17.12. cyrs-ffi is the only library crate with unsafe code of its
+  # own; the rest check what they reach in rowan and salsa.
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          toolchain: nightly
+          components: miri,rust-src
+          tools: cargo-nextest
+      # Miri needs hours for a full property test: cyrs-fmt alone never fit in
+      # the 6-hour job limit. The `properties` suites fix their own case count,
+      # so they are left out, like the 20,000-level nesting stress test;
+      # PROPTEST_CASES covers the rest.
+      - run: >
+          cargo miri nextest run --no-fail-fast
+          -E 'not (binary(/properties/) or test(deep_nesting))'
+          -p cyrs-ffi -p cyrs-syntax -p cyrs-ast -p cyrs-hir -p cyrs-sema
+          -p cyrs-plan -p cyrs-fmt -p cyrs-db -p cyrs-schema -p cyrs-diag
+        env:
+          # The aliasing model is off because rowan's cursors violate it (both
+          # Stacked and Tree Borrows) and no fixed release exists. Bounds,
+          # uninitialised reads, use after free and provenance stay checked.
+          MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-disable-isolation -Zmiri-disable-stacked-borrows
+          PROPTEST_CASES: "4"
+          INSTA_WORKSPACE_ROOT: ${{ github.workspace }} # or insta spawns cargo, which Miri cannot
+
+  # Spec §17.10. Absolute budgets are enforced inside each bench; the script
+  # compares with last week, to catch drift too slow for the per-push gate.
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          workspace: benches
+      - run: >
+          .github/scripts/bench-compare.sh
+          "$(git rev-list -1 --before='7 days ago' HEAD)"
+          bench_incremental_edit bench_workspace_fan large_file
+      # Finds its agent binary in ./target, so it cannot share the script's
+      # target directory.
+      - if: ${{ !cancelled() }}
+        run: cargo bench --manifest-path benches/Cargo.toml --bench bench_agent_throughput
+
+  # Spec 0004 §4.2 and §7: size caps on the compressed artifacts.
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: wasm-bindgen version # must equal the library's
+        run: |
+          version=$(cargo metadata --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "wasm-bindgen").version')
+          echo "WASM_BINDGEN=wasm-bindgen@$version" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup
+        with:
+          targets: wasm32-unknown-unknown
+          tools: ${{ env.WASM_BINDGEN }}
+      - run: sudo apt-get update && sudo apt-get install -y binaryen brotli
+      - run: cargo xtask wasm-size
+      - run: cargo xtask lsp-web-build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm
+          path: |
+            crates/cyrs-wasm/pkg
+            demo/web/pkg-lsp
+          if-no-files-found: error

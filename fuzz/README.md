@@ -36,7 +36,10 @@ cargo fuzz run fuzz_parser -- -dict=fuzz/dicts/fuzz_parser.dict -max_total_time=
 cargo xtask fuzz fuzz_parser
 ```
 
-24h nightly runs live in `.github/workflows/fuzz-nightly.yml`.
+CI replays every corpus and explores for 90 seconds on each change
+(`.github/workflows/ci.yml`), then 40 minutes a night, building on the
+corpus of earlier nights (`.github/workflows/nightly.yml`). Both call
+`.github/scripts/fuzz.sh`, which works locally too.
 
 ## Corpus layout
 

@@ -18,7 +18,7 @@ at-scale perf suite (cy-y6a).
 
 ### Nightly (at-scale, heavy)
 
-See `.github/workflows/nightly-benches.yml`.
+See `.github/workflows/nightly.yml`; the soak runs in `weekly.yml`.
 
 | Bench file | Measures |
 |---|---|
@@ -26,7 +26,7 @@ See `.github/workflows/nightly-benches.yml`.
 | `benches/bench_incremental_edit.rs` | 1 k single-char edits in a 1 k-line fixture; super-linear-regression gate |
 | `benches/bench_workspace_fan.rs` | 100-file workspace `cypher check <dir>` sweep — warm-up budget + steady-state RSS ceiling |
 | `benches/bench_agent_throughput.rs` | 10 k JSON round trips against `cyrs-agent`; ops/sec floor + p99 ceiling |
-| `benches/bench_incremental_24h.rs` | 24-hour RSS soak (weekly 4 h, on-demand 24 h) — slow-leak slope gate |
+| `benches/bench_incremental_24h.rs` | 24-hour RSS soak (weekly 4 h in CI, 24 h by hand) — slow-leak slope gate |
 
 ## Running locally
 
@@ -51,16 +51,14 @@ HTML reports are written to `benches/target/criterion/`.
 
 ## 10% regression gate (CI)
 
-`.github/workflows/bench.yml` implements spec §17.10:
+`.github/scripts/bench-compare.sh <base-rev> <bench>...` implements spec
+§17.10. It builds and measures both revisions on the same machine, because
+two hosted runners differ by more than the 10% it looks for, and fails a
+bench only when its whole confidence interval is past 10%, twice in a row.
 
-1. **Push to `main`** — runs all benches and uploads a `bench-baseline-main`
-   artifact containing mean nanoseconds per benchmark.
-2. **Pull request** — downloads the baseline artifact, runs the same benches,
-   and fails if any benchmark's mean time increased by more than 10% relative
-   to baseline.
-
-If no baseline artifact exists yet (very first PR before any push to main has
-landed), the comparison step is skipped and only the raw results are uploaded.
+- `ci.yml` runs the fast benches against the pull request's base, or
+  against the previous `main` on a push.
+- `nightly.yml` runs the heavy ones against `main` a week ago.
 
 ## Soak methodology — `bench_incremental_24h` (cy-wcv, spec §11.6 / §17.10)
 
@@ -79,11 +77,10 @@ enough to see the agent-mode working set converge (LRU fills within
 defined in the bench, to exercise the slope gate on a ~3 h post-warmup
 tail.
 
-**Why 24 h is operator-triggered.**  A true 24 h trace requires either a
-self-hosted runner or splitting the job; either is operationally
-expensive and unnecessary on every merge.  Dispatching manually
-(`gh workflow run nightly-benches.yml -f hours=24`) on suspected-leak
-PRs or before release gates gives the same signal on demand.
+**Why 24 h is run by hand.**  Hosted runners stop at 6 h, so a true 24 h
+trace needs your own machine: `CY_SOAK_HOURS=24 cargo bench
+--manifest-path benches/Cargo.toml --bench bench_incremental_24h`.
+`gh workflow run weekly.yml -f hours=5` is the longest hosted run.
 
 **How to read the slope-per-hour number.**  After a (per-run) warm-up
 window equal to `0.25 × CY_SOAK_HOURS`, the bench fits an OLS line to
@@ -104,7 +101,7 @@ smoke-only and print the slope without enforcing it.
 ### Baseline (`benches/baselines/incremental_24h.json`)
 
 The committed baseline is **provisional** until the first weekly
-`soak_4h` workflow run lands representative numbers for the CI runner.
+`soak` job lands representative numbers for the CI runner.
 The initial values were captured on a ~10 min smoke during bead cy-wcv
 landing and are there purely to document the shape of the file.  Do not
 re-baseline from a smoke run — wait for a real plateau trace.

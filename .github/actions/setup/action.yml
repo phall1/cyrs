@@ -1,0 +1,50 @@
+name: setup
+description: Rust toolchain, build cache and cargo tools for every job.
+
+inputs:
+  toolchain:
+    description: Defaults to the channel in rust-toolchain.toml, which is also the MSRV.
+    default: ""
+  components:
+    description: Comma-separated rustup components.
+    default: ""
+  targets:
+    description: Comma-separated rustup targets.
+    default: ""
+  tools:
+    description: Comma-separated prebuilt tools for taiki-e/install-action.
+    default: ""
+  cache:
+    description: Cache name. Jobs that build the same thing share one.
+    default: ${{ github.job }}
+  workspace:
+    description: Directory of the cargo workspace to cache.
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    # RUSTUP_TOOLCHAIN outranks rust-toolchain.toml. `rustup default`, which
+    # is all dtolnay/rust-toolchain sets, does not: every "beta" and
+    # "nightly" job used to run the pinned toolchain.
+    - shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        : "${TOOLCHAIN:=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)}"
+        rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update \
+          ${COMPONENTS:+--component "$COMPONENTS"} ${TARGETS:+--target "$TARGETS"}
+        echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+        rustc "+$TOOLCHAIN" --version
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspace }}
+        shared-key: ${{ inputs.cache }}
+        # Branch caches are invisible to other branches and evict main's.
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - if: inputs.tools != ''
+      uses: taiki-e/install-action@v2
+      with:
+        tool: ${{ inputs.tools }}

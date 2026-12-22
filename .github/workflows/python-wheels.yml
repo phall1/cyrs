@@ -65,12 +65,12 @@ jobs:
       matrix:
         platform:
           - { os: linux,   arch: x86_64,  runner: ubuntu-latest,     target: x86_64-unknown-linux-gnu }
-          - { os: linux,   arch: aarch64, runner: ubuntu-latest-arm, target: aarch64-unknown-linux-gnu }
+          - { os: linux,   arch: aarch64, runner: ubuntu-24.04-arm,  target: aarch64-unknown-linux-gnu }
           - { os: macos,   arch: x86_64,  runner: macos-15-intel,    target: x86_64-apple-darwin }
           - { os: macos,   arch: aarch64, runner: macos-15,          target: aarch64-apple-darwin }
           - { os: windows, arch: x86_64,  runner: windows-latest,    target: x86_64-pc-windows-msvc }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -85,7 +85,7 @@ jobs:
           shared-key: "cyrs-py-${{ matrix.platform.os }}-${{ matrix.platform.arch }}"
 
       - name: Set up Python (3.10 — abi3 floor)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.10"
 
@@ -118,7 +118,7 @@ jobs:
           done
 
       - name: Upload wheels (CI artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.arch }}
           path: dist/*.whl
@@ -146,15 +146,15 @@ jobs:
           - { os: windows, runner: windows-latest }
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Download wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           # Linux runner consumes the x86_64 wheel; macOS-15 is
           # aarch64; Windows is x86_64.  If we later add an aarch64
@@ -173,7 +173,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pytest
           # Find the single abi3 wheel for this platform and install it.
-          wheel="$(ls dist/*.whl | head -n1)"
+          wheels=(dist/*.whl)
+          wheel="${wheels[0]}"
           echo "installing $wheel"
           python -m pip install "$wheel"
 
@@ -209,10 +210,10 @@ jobs:
     needs: [build, test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download all wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
