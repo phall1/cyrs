@@ -107,7 +107,9 @@ pub fn scenarios(root: &Path) -> std::io::Result<Vec<Scenario>> {
     for file in files {
         let name = file.strip_prefix(root).unwrap_or(&file).with_extension("");
         let text = std::fs::read_to_string(&file)?;
-        outlines(&name.to_string_lossy(), &text, &mut out);
+        // With the same name on every system.
+        let name: Vec<_> = name.iter().map(|part| part.to_string_lossy()).collect();
+        outlines(&name.join("/"), &text, &mut out);
     }
     Ok(out)
 }

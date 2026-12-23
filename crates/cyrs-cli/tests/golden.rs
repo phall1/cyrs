@@ -63,10 +63,31 @@ fn without_directory(out: &str, dir: &Path) -> String {
     let out = out.replace(&*real.to_string_lossy(), "$DIR");
     let out = out.replace(&*dir.to_string_lossy(), "$DIR");
     if cfg!(windows) {
-        out.replace('\\', "/")
+        as_on_unix(&out, dir)
     } else {
         out
     }
+}
+
+/// Paths, error messages and the name of the program differ on Windows.
+fn as_on_unix(out: &str, dir: &Path) -> String {
+    let dir = format!("/{}", dir.to_string_lossy().replace('\\', "/"));
+    let lines = out.lines().map(|line| {
+        // Text of a token is escaped, and has no paths.
+        if line.contains("WHITESPACE@") {
+            return format!("{line}\n");
+        }
+        let line = line
+            .replace('\\', "/")
+            .replace(&dir, "$DIR")
+            .replace("cypher.exe", "cypher")
+            .replace(
+                "The system cannot find the file specified.",
+                "No such file or directory",
+            );
+        format!("{line}\n")
+    });
+    lines.collect()
 }
 
 fn describe(index: &Index) -> String {
