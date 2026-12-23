@@ -1,37 +1,6 @@
-# Release preparation workflow for the cyrs workspace (spec 0001 §18).
-#
-# ---
-# TRIGGER POLICY
-# ---
-# This workflow is `workflow_dispatch`-only until the first 0.1.0 release
-# lands.  It intentionally does NOT fire on pushes to `main`, nor on any
-# tag push.  The operator cuts a release by clicking "Run workflow" in
-# the Actions UI once the release-readiness bar (spec §17.17) is green.
-#
-# The job itself is non-destructive: it runs `release-plz release-pr`
-# which opens a PR bumping versions and pivoting `[Unreleased]` blocks
-# into dated sections in every per-crate `CHANGELOG.md`.  The operator
-# reviews that PR and merges it separately.  Nothing reaches crates.io
-# from this workflow directly; crates.io publication is handled by the
-# separate manual `publish-crates.yml` workflow documented in
-# `docs/release-playbook.md`.
-#
-# ---
-# SECRETS REQUIRED (set in Settings → Secrets → Actions)
-# ---
-# - CARGO_REGISTRY_TOKEN — used by `publish-crates.yml`, not this
-#                          release-PR workflow. Kept here for reference.
-# - GITHUB_TOKEN         — auto-injected; used by release-plz to open
-#                          the release PR against `main`.
-#
-# ---
-# TOOLING
-# ---
-# Prefers `release-plz` (https://release-plz.dev) over `cargo-release`
-# because it natively understands workspaces with per-crate CHANGELOGs
-# and opens a single release PR.  If `release-plz` is unavailable for
-# any reason, see the playbook for the `cargo release --dry-run`
-# fallback invocation.
+# Opens the pull request that sets the versions of a release and dates its
+# changelogs (docs/release-playbook.md). By hand only. It publishes nothing;
+# `publish-crates.yml` does.
 
 name: release
 
@@ -72,8 +41,8 @@ jobs:
       - name: Verify workspace metadata parses
         run: cargo metadata --format-version 1 >/dev/null
 
-      - name: Run release gate (spec §17.17)
-        run: cargo xtask release
+      - name: Run the gate
+        run: cargo xtask gate
 
       - name: Install release-plz
         uses: release-plz/action@v0.5

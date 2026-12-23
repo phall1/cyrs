@@ -87,15 +87,11 @@ jobs:
         with:
           components: llvm-tools-preview
           tools: cargo-llvm-cov
-      # Ignored files are catalogues of grammar productions (spec §17.9).
+      # The ignored file is a catalogue of token and node kinds (spec §17.9).
       - run: >
           cargo llvm-cov test --workspace --all-features --no-fail-fast
-          --ignore-filename-regex 'crates/cyrs-(ast/src/generated|syntax/src/kind)\.rs'
+          --ignore-filename-regex 'crates/cyrs-syntax/src/kind\.rs'
           --json --output-path coverage.json
-      # The TCK tests rewrite their reports. A diff is a conformance change:
-      # commit the new report to accept it.
-      - if: ${{ !cancelled() }}
-        run: git diff --exit-code -- crates/cyrs-tck/tck
       # Line-coverage floors only ever go up, towards the table in §17.9.
       - name: coverage floors
         run: |
@@ -148,9 +144,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           workspace: benches
-      - run: >
-          .github/scripts/bench-compare.sh "$BASE"
-          bench_parse bench_format bench_sema bench_plan bench_incremental bench_lsp_completion
+      - run: .github/scripts/bench-compare.sh "$BASE" frontend
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 

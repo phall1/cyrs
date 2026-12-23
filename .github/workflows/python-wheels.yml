@@ -190,14 +190,13 @@ jobs:
           set -euo pipefail
           python -m pytest crates/cyrs-py/tests/ -v
 
-      # mypy --strict catches stub drift against the built wheel — the
-      # type-stub gate called out in spec 0004 §6.3.
-      - name: Install + run mypy --strict against stub
+      # The annotations of the installed package (spec 0004 §6.3).
+      - name: mypy --strict
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install mypy
-          python -m mypy --strict crates/cyrs-py/python/cypher/__init__.pyi
+          python -m mypy --strict -p cypher
 
   # -----------------------------------------------------------------
   # Optional upload to the GitHub Release on `release: published`.

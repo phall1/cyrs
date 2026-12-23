@@ -1,16 +1,15 @@
 {
-  "cyrs-agent": 73,
-  "cyrs-ast": 88,
-  "cyrs-cli": 79,
-  "cyrs-db": 85,
-  "cyrs-diag": 90,
-  "cyrs-fmt": 95,
-  "cyrs-hir": 80,
-  "cyrs-lang-services": 72,
-  "cyrs-lsp": 71,
-  "cyrs-plan": 83,
+  "cyrs-agent": 98,
+  "cyrs-cli": 91,
+  "cyrs-db": 88,
+  "cyrs-diag": 96,
+  "cyrs-fmt": 97,
+  "cyrs-hir": 92,
+  "cyrs-lang-services": 92,
+  "cyrs-lsp": 88,
+  "cyrs-plan": 95,
   "cyrs-project": 90,
-  "cyrs-schema": 89,
-  "cyrs-sema": 88,
-  "cyrs-syntax": 89
+  "cyrs-schema": 91,
+  "cyrs-sema": 94,
+  "cyrs-syntax": 97
 }

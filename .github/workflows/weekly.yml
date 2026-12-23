@@ -68,6 +68,6 @@ jobs:
         with:
           workspace: benches
           cache: bench
-      - run: cargo bench --manifest-path benches/Cargo.toml --bench bench_incremental_24h
+      - run: cargo bench --manifest-path benches/Cargo.toml --bench soak
         env:
           CY_SOAK_HOURS: ${{ inputs.hours || '4' }}

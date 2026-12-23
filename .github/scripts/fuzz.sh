@@ -19,7 +19,7 @@ logs=$(mktemp -d)
 for target in $(cargo fuzz list); do
   mkdir -p "fuzz/artifacts/$target"
   args=("fuzz/corpus/$target" "-artifact_prefix=fuzz/artifacts/$target/")
-  # fuzz_structured_parse reads an RNG seed, not text, so it has no dictionary.
+  # `sentences` reads choices, not text, so it has no dictionary.
   [[ -f fuzz/dicts/$target.dict ]] && args+=("-dict=fuzz/dicts/$target.dict")
   if ((seconds)); then args+=("-max_total_time=$seconds"); else args+=(-runs=0); fi
   "fuzz/target/$triple/release/$target" "${args[@]}" &>"$logs/$target" &

@@ -55,12 +55,12 @@ jobs:
           tools: cargo-nextest
       # Miri needs hours for a full property test: cyrs-fmt alone never fit in
       # the 6-hour job limit. The `properties` suites fix their own case count,
-      # so they are left out, like the 20,000-level nesting stress test;
+      # so they are left out, like the stress tests for deep nesting;
       # PROPTEST_CASES covers the rest.
       - run: >
           cargo miri nextest run --no-fail-fast
           -E 'not (binary(/properties/) or test(deep_nesting))'
-          -p cyrs-ffi -p cyrs-syntax -p cyrs-ast -p cyrs-hir -p cyrs-sema
+          -p cyrs-ffi -p cyrs-syntax -p cyrs-hir -p cyrs-sema
           -p cyrs-plan -p cyrs-fmt -p cyrs-db -p cyrs-schema -p cyrs-diag
         env:
           # The aliasing model is off because rowan's cursors violate it (both
@@ -68,10 +68,9 @@ jobs:
           # uninitialised reads, use after free and provenance stay checked.
           MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-disable-isolation -Zmiri-disable-stacked-borrows
           PROPTEST_CASES: "4"
-          INSTA_WORKSPACE_ROOT: ${{ github.workspace }} # or insta spawns cargo, which Miri cannot
 
-  # Spec §17.10. Absolute budgets are enforced inside each bench; the script
-  # compares with last week, to catch drift too slow for the per-push gate.
+  # Spec §17.10. Compares with last week, to catch drift too slow for the
+  # gate on every push.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -85,13 +84,12 @@ jobs:
       - run: >
           .github/scripts/bench-compare.sh
           "$(git rev-list -1 --before='7 days ago' HEAD)"
-          bench_incremental_edit bench_workspace_fan large_file
-      # Finds its agent binary in ./target, so it cannot share the script's
-      # target directory.
+          frontend
+      # Every layer must stay linear in the length of its input.
       - if: ${{ !cancelled() }}
-        run: cargo bench --manifest-path benches/Cargo.toml --bench bench_agent_throughput
+        run: cargo bench --manifest-path benches/Cargo.toml --bench scaling
 
-  # Spec 0004 §4.2 and §7: size caps on the compressed artifacts.
+  # Spec 0004 §4.2 and §7: size caps, and a run of both artifacts in Node.
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -107,8 +105,7 @@ jobs:
           targets: wasm32-unknown-unknown
           tools: ${{ env.WASM_BINDGEN }}
       - run: sudo apt-get update && sudo apt-get install -y binaryen brotli
-      - run: cargo xtask wasm-size
-      - run: cargo xtask lsp-web-build
+      - run: cargo xtask wasm
       - uses: actions/upload-artifact@v7
         with:
           name: wasm

@@ -6,7 +6,6 @@
 # Builds and measures both revisions here, on one machine: numbers from two
 # different runners differ by more than the 10% this gate looks for. A bench
 # fails when its whole confidence interval is past 10%, twice in a row.
-# Budgets inside a bench (p95, RSS, ops/s) fail it directly.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -28,8 +27,7 @@ measure() { # <checkout> <criterion args>...
 }
 
 for attempt in 1 2; do
-  # The base revision's own budget failures are not this change's fault.
-  measure "$work/base" --save-baseline base || echo "::warning::base $base did not run cleanly"
+  measure "$work/base" --save-baseline base || echo "::warning::$base has no such bench"
   measure . --baseline-lenient base
 
   report=$(find "$CRITERION_HOME" -path '*/change/estimates.json' -exec jq -r '
