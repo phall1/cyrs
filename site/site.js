@@ -94,10 +94,13 @@ function paintDiags(list) {
   for (const item of list) {
     const row = document.createElement("p");
     row.className = `diag ${item.severity === "warning" ? "warning" : "error"}`;
-    const code = document.createElement("span");
-    code.className = "code";
-    code.textContent = item.code || "";
-    row.append(code, item.message || "");
+    if (item.code) {
+      const code = document.createElement("span");
+      code.className = "code";
+      code.textContent = item.code;
+      row.append(code);
+    }
+    row.append(item.message || "");
     diags.append(row);
   }
 }
@@ -129,8 +132,12 @@ function render() {
       return;
     }
     const parsed = db.parse(text, dialect);
+    if (parsed.op === "error") {
+      out.hidden = true;
+      paintDiags([{ severity: "error", message: parsed.message || "No tree." }]);
+      return;
+    }
     const errors = (parsed.syntax_errors || []).map((message) => ({
-      code: "syntax",
       severity: "error",
       message,
     }));
