@@ -3,6 +3,8 @@
 use crate::SyntaxKind::*;
 use crate::parser::{CompletedMarker, Parser, syntax_codes as sc};
 
+use super::expression;
+
 /// `'::' | TYPED`
 pub(crate) fn eat_typed(p: &mut Parser<'_>) -> bool {
     p.eat(DOUBLE_COLON) || p.eat(TYPED_KW)
@@ -13,6 +15,27 @@ pub(crate) fn optional_annotation(p: &mut Parser<'_>) {
     if eat_typed(p) || at_type(p) {
         required(p, sc::EXPECTED_TYPE, "expected a type");
     }
+}
+
+/// Whether the token `n` ahead starts the type of a graph, table or value.
+pub(crate) fn nth_annotation(p: &Parser<'_>, n: usize, kind: crate::SyntaxKind) -> bool {
+    let literal = match (p.nth(n), p.nth(n + 1)) {
+        (DOUBLE_COLON | TYPED_KW, _) => return true,
+        (GRAPH_KW, L_BRACE) => Some(GRAPH_KW),
+        (TABLE_KW, L_BRACE) => Some(TABLE_KW),
+        (PROPERTY_KW, GRAPH_KW) if p.nth(n + 2) == L_BRACE => Some(GRAPH_KW),
+        (BINDING_KW, TABLE_KW) if p.nth(n + 2) == L_BRACE => Some(TABLE_KW),
+        _ => None,
+    };
+    if kind != VALUE_KW {
+        return literal == Some(kind) || (kind == GRAPH_KW && p.nth(n) == ANY_KW);
+    }
+    literal.is_some()
+        || matches!(p.nth(n), L_PAREN | L_BRACE | NULL_KW)
+        || matches!(p.nth(n), NODE_KW | VERTEX_KW | EDGE_KW | RELATIONSHIP_KW)
+        || matches!(p.nth(n), DIRECTED_KW | UNDIRECTED_KW)
+        || (p.nth(n) == PROPERTY_KW && p.nth(n + 1) == VALUE_KW)
+        || (p.nth_name(n) && (!p.nth_free_name(n) || p.nth(n + 1) == EQ))
 }
 
 pub(crate) fn required(p: &mut Parser<'_>, code: u16, message: &str) {
@@ -40,7 +63,7 @@ fn type_with_postfix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             list_bound(p);
             not_null(p);
             lhs = m.complete(p, LIST_TYPE);
-        } else if p.at(PIPE) && !p.no_pipe {
+        } else if p.at(PIPE) && !p.context.no_pipe {
             let m = lhs.precede(p);
             p.bump(PIPE);
             required(p, sc::EXPECTED_TYPE, "expected a type after `|`");
@@ -65,7 +88,7 @@ fn type_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         LIST_KW | ARRAY_KW => {
             p.bump_keyword();
-            if p.eat(LT) {
+            if opens_angle(p) && p.eat(LT) {
                 p.bracketed(|p| required(p, sc::EXPECTED_TYPE, "expected an element type"));
                 close_angle(p);
             } else if p.eat(OF_KW) {
@@ -76,7 +99,11 @@ fn type_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         RECORD_KW => {
             p.bump(RECORD_KW);
-            if p.at(L_BRACE) {
+            // `VALUE a = b IS :: RECORD { FINISH }`
+            let is_query = p.context.in_definition
+                && expression::block_follows(p, 0)
+                && expression::ends_statement(p, 0);
+            if p.at(L_BRACE) && !is_query {
                 fields(p);
             }
             RECORD_TYPE
@@ -109,6 +136,10 @@ fn type_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 
 fn any_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
     p.bump(ANY_KW);
+    // `VALUE a = x IS :: ANY VALUE b = y`: the next definition.
+    if super::program::binding_keywords(p, 0).is_some() {
+        return TYPE_NAME;
+    }
     match p.current() {
         PROPERTY_KW if p.nth(1) == GRAPH_KW => {
             p.bump(PROPERTY_KW);
@@ -134,16 +165,16 @@ fn any_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
         _ => {
             p.eat(PROPERTY_KW);
             p.eat(VALUE_KW);
-            if !p.eat(LT) {
+            if !(opens_angle(p) && p.eat(LT)) {
                 return TYPE_NAME;
             }
             // Alternatives are siblings here, so `|` must not nest them.
-            let saved = std::mem::replace(&mut p.no_pipe, true);
+            let saved = std::mem::replace(&mut p.context.no_pipe, true);
             required(p, sc::EXPECTED_TYPE, "expected a type");
             while p.eat(PIPE) {
                 required(p, sc::EXPECTED_TYPE, "expected a type after `|`");
             }
-            p.no_pipe = saved;
+            p.context.no_pipe = saved;
             close_angle(p);
             UNION_TYPE
         }
@@ -167,6 +198,7 @@ fn named_type(p: &mut Parser<'_>) {
             let integer = p.text().get(..7).unwrap_or_default();
             if p.at(INTEGER_KW) || (p.at_name() && integer.eq_ignore_ascii_case("INTEGER")) {
                 p.bump_any();
+                precision(p);
             } else {
                 p.error(sc::EXPECTED_TYPE, "expected INTEGER");
             }
@@ -194,18 +226,23 @@ fn named_type(p: &mut Parser<'_>) {
         }
         _ => {
             p.bump_any();
-            if p.at(L_PAREN) && p.nth(1) == INT_LITERAL {
-                p.bump(L_PAREN);
-                p.comma_list(|p| {
-                    p.expect(
-                        INT_LITERAL,
-                        sc::EXPECTED_TYPE,
-                        "expected a length or precision",
-                    );
-                });
-                p.expect(R_PAREN, sc::EXPECTED_TYPE, "expected `)`");
-            }
+            precision(p);
         }
+    }
+}
+
+/// `'(' n (',' n)* ')'`
+fn precision(p: &mut Parser<'_>) {
+    if p.at(L_PAREN) && p.nth(1) == INT_LITERAL {
+        p.bump(L_PAREN);
+        p.comma_list(|p| {
+            p.expect(
+                INT_LITERAL,
+                sc::EXPECTED_TYPE,
+                "expected a length or precision",
+            );
+        });
+        p.expect(R_PAREN, sc::EXPECTED_TYPE, "expected `)`");
     }
 }
 
@@ -240,6 +277,33 @@ fn not_null(p: &mut Parser<'_>) {
         p.bump(NOT_KW);
         p.bump(NULL_KW);
     }
+}
+
+/// `LIST<T>`, and not the comparison in `x IS TYPED LIST < y`.
+fn opens_angle(p: &Parser<'_>) -> bool {
+    let typed =
+        p.nth(1) == ANY_KW || nth_annotation(p, 1, VALUE_KW) || matches!(p.nth(2), GT | EOF);
+    let (mut at, mut depth) = (1, 1);
+    while p.at(LT) && typed && depth > 0 {
+        at = match p.nth(at) {
+            L_PAREN | L_BRACE | L_BRACK => match p.after_group(at) {
+                Some(after) => after,
+                None => return false,
+            },
+            LT => {
+                depth += 1;
+                at + 1
+            }
+            GT => {
+                depth -= 1;
+                at + 1
+            }
+            R_PAREN | R_BRACE | R_BRACK | COMMA | SEMI | EOF => return p.nth(1) == EOF,
+            AND_KW | OR_KW | XOR_KW | EQ => return false,
+            _ => at + 1,
+        };
+    }
+    depth == 0
 }
 
 fn close_angle(p: &mut Parser<'_>) {
@@ -355,9 +419,7 @@ fn element_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
     if p.at(TYPE_KW) && (p.nth_free_name(1) || p.nth_double_quoted(1)) {
         p.bump(TYPE_KW);
     }
-    if p.nth_free_name(0) && !matches!(p.current(), LABEL_KW | LABELS_KW | CONNECTING_KW)
-        || p.nth_double_quoted(0)
-    {
+    if at_type_name(p) && !(edge && at_connecting(p)) {
         p.name(sc::EXPECTED_IDENT, "expected type name");
     }
     if p.at(L_PAREN) {
@@ -371,7 +433,8 @@ fn element_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
         }
         EDGE_TYPE
     } else {
-        if p.eat(AS_KW) {
+        // Not in `CAST(x IS TYPED NODE AS ANY)`.
+        if p.nth(1) != ANY_KW && p.eat(AS_KW) {
             p.name(sc::EXPECTED_IDENT_AFTER_AS, "expected alias after AS");
         }
         NODE_TYPE
@@ -389,6 +452,10 @@ fn pattern_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
     }
     endpoint(p);
     let open = p.current();
+    // The endpoint can end early if something is wrong in it.
+    if !matches!(open, MINUS | ARROW_L | TILDE) || p.nth(1) != L_BRACK {
+        return EDGE_TYPE;
+    }
     p.bump(open);
     p.bump(L_BRACK);
     type_filler(p);
@@ -427,7 +494,7 @@ fn endpoint(p: &mut Parser<'_>) {
 /// `'(' alias? filler ')'`
 fn node_type_body(p: &mut Parser<'_>) {
     p.bump(L_PAREN);
-    if p.at_name() && !(p.at(IMPLIES_KW) || at_label_phrase(p)) {
+    if !p.at(IMPLIES_KW) && at_type_name(p) {
         p.bump_any();
     }
     type_filler(p);
@@ -443,10 +510,31 @@ fn node_type_body(p: &mut Parser<'_>) {
     p.eat(R_PAREN);
 }
 
-fn at_label_phrase(p: &Parser<'_>) -> bool {
-    matches!(p.current(), COLON | IS_KW)
-        || (matches!(p.current(), LABEL_KW | LABELS_KW)
-            && (p.nth_name(1) || p.nth_double_quoted(1)))
+/// `CONNECTING (a TO b)`. In `EDGE connecting (a)-[…]->(b)` it is a name.
+fn at_connecting(p: &Parser<'_>) -> bool {
+    p.at(CONNECTING_KW)
+        && p.nth(1) == L_PAREN
+        && p.after_group(1)
+            .is_none_or(|i| !matches!(p.nth(i), MINUS | ARROW_L | TILDE))
+}
+
+/// A name, and not `LABEL a`. `LABEL LABEL a` is a name before that.
+fn at_type_name(p: &Parser<'_>) -> bool {
+    (p.nth_free_name(0) || p.nth_double_quoted(0))
+        && (!nth_label_phrase(p, 0) || nth_label_phrase(p, 1))
+}
+
+fn nth_label_phrase(p: &Parser<'_>, n: usize) -> bool {
+    let other_test = matches!(
+        p.nth(n + 1),
+        NOT_KW | NULL_KW | TRUE_KW | FALSE_KW | TYPED_KW | DOUBLE_COLON
+    ) || p.nth(n + 2) == NORMALIZED_KW;
+    p.nth(n) == COLON
+        || (p.nth(n) == IS_KW && !other_test)
+        || (matches!(p.nth(n), LABEL_KW | LABELS_KW)
+            && p.nth(n + 1) != IMPLIES_KW
+            && (p.nth(n + 1), p.nth(n + 2)) != (CONNECTING_KW, L_PAREN)
+            && (p.nth_name(n + 1) || p.nth_double_quoted(n + 1)))
 }
 
 /// `labels? (IMPLIES labels?)? properties?`
@@ -469,7 +557,7 @@ fn type_filler(p: &mut Parser<'_>) {
 }
 
 fn label_phrase(p: &mut Parser<'_>) {
-    if !at_label_phrase(p) {
+    if !nth_label_phrase(p, 0) {
         return;
     }
     let m = p.start();

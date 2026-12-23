@@ -37,7 +37,7 @@ fn sink_drains_sorted_by_primary_span() {
 fn sink_drains_deterministic_on_ties() {
     let mut sink = DiagnosticsSink::new();
     // Pushed in reverse code order; same span.
-    sink.push(Diagnostic::error(DiagCode::E0003, range(5, 6), "c"));
+    sink.push(Diagnostic::error(DiagCode::E0004, range(5, 6), "c"));
     sink.push(Diagnostic::error(DiagCode::E0001, range(5, 6), "a"));
     sink.push(Diagnostic::error(DiagCode::E0002, range(5, 6), "b"));
 
@@ -45,7 +45,7 @@ fn sink_drains_deterministic_on_ties() {
     let codes: Vec<_> = sorted.iter().map(|d| d.code).collect();
     assert_eq!(
         codes,
-        vec![DiagCode::E0001, DiagCode::E0002, DiagCode::E0003]
+        vec![DiagCode::E0001, DiagCode::E0002, DiagCode::E0004]
     );
 }
 
@@ -156,7 +156,7 @@ fn diagnostic_error_constructor_shape() {
 /// otherwise-empty shape.
 #[test]
 fn diagnostic_warning_constructor_shape() {
-    let d = Diagnostic::warning(DiagCode::W6001, range(0, 1), "dead with");
+    let d = Diagnostic::warning(DiagCode::W6011, range(0, 1), "dead with");
     assert_eq!(d.severity, Severity::Warning);
-    assert_eq!(d.code, DiagCode::W6001);
+    assert_eq!(d.code, DiagCode::W6011);
 }

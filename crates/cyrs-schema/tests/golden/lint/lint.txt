@@ -1,0 +1,35 @@
+label = [{ name = "A" }, { name = "B" }]
+[[rel_type]]
+name = "R"
+start_labels = ["A"]
+end_labels = ["A", "B"]
+----
+====
+label = [{ name = "Orphan" }, { name = "A" }]
+[[rel_type]]
+name = "R"
+start_labels = ["A"]
+end_labels = ["A"]
+----
+warning[W6010]: label `Orphan` is declared but not used by any relationship type; confirm this is intentional (spec 0002 §9)
+====
+label = [{ name = "NotAnOrphan" }, { name = "A" }]
+[[rel_type]]
+name = "FROM_ANY"
+end_labels = ["A"]
+----
+====
+parameter = [{ name = "where", type = "POINT" }]
+[[label]]
+name = "A"
+properties = [{ name = "for", type = "DURATION" }, { name = "all", type = "LIST<LIST<POINT>>" }, { name = "on", type = "DATE" }]
+[[rel_type]]
+name = "R"
+start_labels = ["A"]
+end_labels = ["A"]
+properties = [{ name = "at", type = "POINT" }]
+----
+error[E3010]: property `A.for` has opaque type `DURATION`; v0 does not yet resolve `DURATION` structurally (spec 0002 §4, §20)
+error[E3010]: property `A.all` has opaque type `POINT`; v0 does not yet resolve `POINT` structurally (spec 0002 §4, §20)
+error[E3010]: relationship `R` property `at` has opaque type `POINT`; v0 does not yet resolve `POINT` structurally (spec 0002 §4, §20)
+error[E3010]: parameter `$where` has opaque type `POINT`; v0 does not yet resolve `POINT` structurally (spec 0002 §4, §20)

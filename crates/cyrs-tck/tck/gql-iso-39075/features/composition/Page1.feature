@@ -14,7 +14,6 @@
 Feature: Page1 - LIMIT and SKIP/OFFSET pagination
 
   # ISO/IEC 39075:2024 §16.18 — LIMIT alone.
-  @covers:limitClause,orderByAndPageStatement,primitiveResultStatement,returnStatement,nonNegativeIntegerSpecification,simpleMatchStatement,matchStatement
   Scenario: [1] LIMIT alone
     Given an empty graph
     When executing query:
@@ -26,7 +25,6 @@ Feature: Page1 - LIMIT and SKIP/OFFSET pagination
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.19 — SKIP (offsetSynonym) alone.
-  @covers:offsetClause,offsetSynonym,orderByAndPageStatement,primitiveResultStatement,returnStatement,nonNegativeIntegerSpecification,simpleMatchStatement,matchStatement
   Scenario: [2] SKIP alone (offsetSynonym)
     Given an empty graph
     When executing query:
@@ -38,7 +36,6 @@ Feature: Page1 - LIMIT and SKIP/OFFSET pagination
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.9 — SKIP followed by LIMIT (offset + limit).
-  @covers:offsetClause,offsetSynonym,limitClause,orderByAndPageStatement,primitiveResultStatement,returnStatement,nonNegativeIntegerSpecification,simpleMatchStatement,matchStatement
   Scenario: [3] SKIP then LIMIT
     Given an empty graph
     When executing query:
@@ -52,7 +49,6 @@ Feature: Page1 - LIMIT and SKIP/OFFSET pagination
 
   # ISO/IEC 39075:2024 §14.9 — ORDER BY then OFFSET then LIMIT trailing
   # a return: the full orderByAndPageStatement shape.
-  @covers:orderByClause,sortSpecificationList,sortSpecification,offsetClause,offsetSynonym,limitClause,orderByAndPageStatement,primitiveResultStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [4] ORDER BY then SKIP then LIMIT
     Given an empty graph
     When executing query:

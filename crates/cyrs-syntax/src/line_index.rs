@@ -1,288 +1,165 @@
-//! `LineIndex` — byte-offset → line/column conversion for diagnostic rendering.
+//! Byte offsets to lines and columns and back (spec 0001 §4.5).
 //!
-//! Spec 0001 §4.5. Offsets into source code are UTF-8 byte [`TextSize`]
-//! values (via `text-size`). [`LineIndex`] pre-computes line start positions
-//! so that every later lookup is `O(log lines)`. A separate table of wide
-//! characters per line lets us cheaply convert UTF-8 column offsets to
-//! UTF-16 code units — the conversion used at the LSP boundary.
-//!
-//! The implementation mirrors rust-analyzer's `ide_db::line_index` (§23
-//! defers to rust-analyzer house style) but is owned in-tree, since
-//! rust-analyzer's crate is not a dependency.
+//! Everything inside the front end speaks byte offsets. A [`LineIndex`]
+//! translates at the edge: to byte columns ([`LineCol`]) for people, to UTF-16
+//! columns ([`WideLineCol`]) for the Language Server Protocol.
 
-use text_size::{TextRange, TextSize};
+use text_size::TextSize;
 
-/// A position in source code: 0-based line and 0-based UTF-8 column (byte
-/// offset within the line). Multi-byte characters occupy multiple columns.
+/// A position whose column counts bytes. Both numbers start at 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LineCol {
-    /// 0-based line number.
+    /// The line.
     pub line: u32,
-    /// UTF-8 byte offset within the line (not UTF-16 code units).
+    /// Bytes from the start of the line.
     pub col: u32,
 }
 
-/// A position in LSP-flavoured UTF-16 code units. Used ONLY at the LSP
-/// boundary (spec §4.5). Do not propagate inside the analyser — the rest of
-/// the compiler uses [`LineCol`] + UTF-8 offsets.
+/// A position whose column counts UTF-16 code units, as the Language Server
+/// Protocol does. Both numbers start at 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WideLineCol {
-    /// 0-based line number.
+    /// The line.
     pub line: u32,
-    /// UTF-16 code-unit offset within the line.
+    /// Code units from the start of the line.
     pub col: u32,
 }
 
-/// Line-start table over the original source.
+/// Where the lines of a text start.
 #[derive(Debug, Clone)]
 pub struct LineIndex {
-    /// Byte offset of the start of each line. `newlines[0] == 0`.
-    newlines: Vec<TextSize>,
-    /// For each line, a sorted list of entries for every non-ASCII char on
-    /// that line. Empty for pure-ASCII lines.
-    wide_chars: Vec<Vec<WideChar>>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct WideChar {
-    /// UTF-8 byte offset within the line.
-    start: TextSize,
-    /// UTF-8 byte length of the character.
-    len: TextSize,
+    /// Offset of each line; the first is 0.
+    lines: Vec<u32>,
+    /// Offset and length of each character that is not ASCII.
+    wide: Vec<(u32, u8)>,
+    len: u32,
 }
 
 impl LineIndex {
-    /// Build a `LineIndex` from full source text. `O(n)` in input length.
-    #[must_use]
-    pub fn new(text: &str) -> Self {
-        let mut newlines = vec![TextSize::from(0)];
-        let mut wide_chars: Vec<Vec<WideChar>> = vec![Vec::new()];
-        let mut line_start = TextSize::from(0);
-
-        for (offset, ch) in text.char_indices() {
-            let offset = TextSize::try_from(offset).expect("source fits in u32 bytes");
-            if ch == '\n' {
-                let next_line_start = offset + TextSize::of('\n');
-                newlines.push(next_line_start);
-                wide_chars.push(Vec::new());
-                line_start = next_line_start;
-                continue;
-            }
-            if !ch.is_ascii() {
-                let start_in_line = offset - line_start;
-                wide_chars
-                    .last_mut()
-                    .expect("at least one line always exists")
-                    .push(WideChar {
-                        start: start_in_line,
-                        len: TextSize::of(ch),
-                    });
-            }
-        }
-
-        Self {
-            newlines,
-            wide_chars,
-        }
-    }
-
-    /// Convert a byte offset to 0-based line/column (UTF-8).
-    ///
-    /// If `offset` falls inside a multi-byte character the result reports
-    /// the mechanical byte-offset within the line — callers that need
-    /// char-aligned columns are responsible for snapping.
+    /// Indexes `text`.
     ///
     /// # Panics
-    /// Panics if the computed line index does not fit in `u32`, which
-    /// requires a source file with more than `u32::MAX` lines — impossible
-    /// for any input that also fits in a `TextSize`.
+    /// If the text is 4 GiB or longer.
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        let len = u32::try_from(text.len()).expect("offsets are 32-bit");
+        let mut lines = vec![0];
+        let mut wide = Vec::new();
+        for (at, byte) in (0..len).zip(text.bytes()) {
+            match byte {
+                b'\n' => lines.push(at + 1),
+                0xC0..=0xDF => wide.push((at, 2)),
+                0xE0..=0xEF => wide.push((at, 3)),
+                0xF0.. => wide.push((at, 4)),
+                _ => {}
+            }
+        }
+        Self { lines, wide, len }
+    }
+
+    /// The position of a byte. An offset past the end is on the last line.
     #[must_use]
     pub fn line_col(&self, offset: TextSize) -> LineCol {
-        let line = self
-            .newlines
-            .partition_point(|&start| start <= offset)
-            .saturating_sub(1);
-        let line_start = self.newlines[line];
-        let col = offset - line_start;
+        let offset = u32::from(offset);
+        let line = self.lines.partition_point(|&start| start <= offset) - 1;
         LineCol {
-            line: u32::try_from(line).expect("line count fits in u32"),
-            col: u32::from(col),
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            col: offset - self.lines[line],
         }
     }
 
-    /// Convert a [`LineCol`] (UTF-8) to the LSP UTF-16 flavour.
+    /// The position of a byte, in UTF-16.
     #[must_use]
-    pub fn to_utf16(&self, pos: LineCol) -> WideLineCol {
-        let line = pos.line as usize;
-        if line >= self.wide_chars.len() || self.wide_chars[line].is_empty() {
-            return WideLineCol {
-                line: pos.line,
-                col: pos.col,
-            };
-        }
-        let mut col = pos.col;
-        for wc in &self.wide_chars[line] {
-            if u32::from(wc.start) >= pos.col {
-                break;
-            }
-            // A non-ASCII char in UTF-8 occupies `wc.len` bytes; in UTF-16
-            // it occupies 1 code unit for BMP (len <= 3) and 2 for astral
-            // (len == 4).
-            let utf8_len = u32::from(wc.len);
-            let utf16_len: u32 = if utf8_len == 4 { 2 } else { 1 };
-            col = col - utf8_len + utf16_len;
-        }
+    pub fn wide_line_col(&self, offset: TextSize) -> WideLineCol {
+        let LineCol { line, col } = self.line_col(offset);
+        let end = u32::from(offset);
+        let saved = self.wide_from(end - col).take_while(|(at, _)| *at < end);
+        let saved: u32 = saved.map(|(_, len)| len - units(len)).sum();
         WideLineCol {
-            line: pos.line,
-            col,
+            line,
+            col: col.saturating_sub(saved),
         }
     }
 
-    /// Convert an LSP UTF-16 position back to a UTF-8 byte [`LineCol`].
+    /// The offset of a UTF-16 position. A column past the end of its line is
+    /// the end of the line, a line past the end is the end of the text, and a
+    /// position inside a character is its start.
     #[must_use]
-    pub fn from_utf16(&self, pos: WideLineCol) -> LineCol {
-        let line = pos.line as usize;
-        if line >= self.wide_chars.len() || self.wide_chars[line].is_empty() {
-            return LineCol {
-                line: pos.line,
-                col: pos.col,
-            };
-        }
-        let mut utf16_seen: u32 = 0;
-        let mut col = pos.col;
-        for wc in &self.wide_chars[line] {
-            let wc_col_utf8 = u32::from(wc.start);
-            // Number of ASCII cols between the previous wide char and this
-            // one is the same in both encodings — skip past them.
-            if wc_col_utf8 + utf16_seen >= col {
-                break;
+    pub fn offset(&self, position: WideLineCol) -> TextSize {
+        let line = position.line as usize;
+        let Some(&start) = self.lines.get(line) else {
+            return self.len.into();
+        };
+        let end = self.lines.get(line + 1).map_or(self.len, |next| next - 1);
+        let (mut at, mut left) = (start, position.col);
+        for (wide, len) in self.wide_from(start).take_while(|(at, _)| *at < end) {
+            let before = wide - at;
+            if left < before + units(len) {
+                return (at + left.min(before)).into();
             }
-            let utf8_len = u32::from(wc.len);
-            let utf16_len: u32 = if utf8_len == 4 { 2 } else { 1 };
-            // The caller gave us a UTF-16 col; we advance by
-            // `(utf8_len - utf16_len)` extra bytes for this char.
-            col = col + utf8_len - utf16_len;
-            utf16_seen += utf16_len;
+            left -= before + units(len);
+            at = wide + len;
         }
-        LineCol {
-            line: pos.line,
-            col,
-        }
+        at.saturating_add(left).min(end).into()
     }
 
-    /// Range of the given 0-based line in full-source byte offsets.
-    /// Includes the trailing `\n` if the line has one. Returns `None` for
-    /// lines past the end.
-    ///
-    /// For the final line of the input (which has no trailing newline in
-    /// the index) the range extends to `TextSize::from(u32::MAX)` as a
-    /// sentinel end — callers that care about the "real" tail should clamp
-    /// to the input length.
-    #[must_use]
-    pub fn line_range(&self, line: u32) -> Option<TextRange> {
-        let idx = line as usize;
-        let start = *self.newlines.get(idx)?;
-        let end = self
-            .newlines
-            .get(idx + 1)
-            .copied()
-            .unwrap_or(TextSize::from(u32::MAX));
-        Some(TextRange::new(start, end))
-    }
-
-    /// Number of lines in the input. Always `>= 1`; empty input has a
-    /// single empty line.
+    /// How many lines there are; an empty text has one.
     #[must_use]
     pub fn line_count(&self) -> u32 {
-        u32::try_from(self.newlines.len()).expect("line count fits in u32")
+        u32::try_from(self.lines.len()).unwrap_or(u32::MAX)
     }
+
+    fn wide_from(&self, start: u32) -> impl Iterator<Item = (u32, u32)> {
+        let first = self.wide.partition_point(|(at, _)| *at < start);
+        self.wide[first..].iter().map(|&(at, len)| (at, len.into()))
+    }
+}
+
+/// UTF-16 code units of a character that takes `len` bytes in UTF-8.
+fn units(len: u32) -> u32 {
+    if len == 4 { 2 } else { 1 }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LineCol, LineIndex, WideLineCol};
-    use pretty_assertions::assert_eq;
-    use text_size::{TextRange, TextSize};
+    use super::{LineCol, LineIndex, TextSize, WideLineCol};
 
+    /// Every character boundary maps to the position found by counting, and
+    /// back.
     #[test]
-    fn empty_input_is_one_line() {
-        let idx = LineIndex::new("");
-        assert_eq!(idx.line_count(), 1);
-        assert_eq!(idx.line_col(TextSize::from(0)), LineCol { line: 0, col: 0 });
+    fn agrees_with_counting() {
+        for text in [
+            "",
+            "abc",
+            "ab\ncde\nf",
+            "ab\n",
+            "éé x\n→\u{1F600}b\u{1F600}\n\né",
+        ] {
+            let index = LineIndex::new(text);
+            let boundaries = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+            for at in boundaries {
+                let before = &text[..at];
+                let line = u32::try_from(before.matches('\n').count()).unwrap();
+                let last = before.rsplit('\n').next().unwrap();
+                let bytes = u32::try_from(last.len()).unwrap();
+                let units = u32::try_from(last.encode_utf16().count()).unwrap();
+                let offset = TextSize::try_from(at).unwrap();
+                let wide = WideLineCol { line, col: units };
+                assert_eq!(index.line_col(offset), LineCol { line, col: bytes });
+                assert_eq!(index.wide_line_col(offset), wide, "{text:?} at {at}");
+                assert_eq!(index.offset(wide), offset, "{text:?} at {at}");
+            }
+        }
     }
 
     #[test]
-    fn ascii_single_line_line_col() {
-        let idx = LineIndex::new("abc");
-        assert_eq!(idx.line_count(), 1);
-        assert_eq!(idx.line_col(TextSize::from(2)), LineCol { line: 0, col: 2 });
-    }
-
-    #[test]
-    fn ascii_multi_line_line_col() {
-        // "ab\ncde\nf"
-        //  0 1  2 3 4 5  6 7
-        // line 0: "ab\n" (offsets 0..3)
-        // line 1: "cde\n" (offsets 3..7)
-        // line 2: "f" (offset 7)
-        let idx = LineIndex::new("ab\ncde\nf");
-        assert_eq!(idx.line_count(), 3);
-        assert_eq!(idx.line_col(TextSize::from(0)), LineCol { line: 0, col: 0 });
-        assert_eq!(idx.line_col(TextSize::from(2)), LineCol { line: 0, col: 2 });
-        assert_eq!(idx.line_col(TextSize::from(3)), LineCol { line: 1, col: 0 });
-        assert_eq!(idx.line_col(TextSize::from(6)), LineCol { line: 1, col: 3 });
-        assert_eq!(idx.line_col(TextSize::from(7)), LineCol { line: 2, col: 0 });
-    }
-
-    #[test]
-    fn utf8_offset_is_bytes_not_chars() {
-        // "éllo" — 'é' is 2 UTF-8 bytes (0xC3 0xA9).
-        // offset 2 is the byte after 'é' → col 2.
-        let idx = LineIndex::new("éllo");
-        assert_eq!(idx.line_col(TextSize::from(2)), LineCol { line: 0, col: 2 });
-        // Offset 1 lands in the middle of 'é'; we report the mechanical
-        // result (col 1) — callers that want char alignment must snap.
-        assert_eq!(idx.line_col(TextSize::from(1)), LineCol { line: 0, col: 1 });
-    }
-
-    #[test]
-    fn utf16_round_trip_bmp() {
-        // "abé": 'a'=1B, 'b'=1B, 'é'=2B UTF-8; in UTF-16 all three chars
-        // are 1 code unit. After 'é' UTF-8 col is 4, UTF-16 col is 3.
-        let idx = LineIndex::new("abé");
-        let utf8 = idx.line_col(TextSize::from(4));
-        assert_eq!(utf8, LineCol { line: 0, col: 4 });
-        let utf16 = idx.to_utf16(utf8);
-        assert_eq!(utf16, WideLineCol { line: 0, col: 3 });
-        let back = idx.from_utf16(utf16);
-        assert_eq!(back, utf8);
-    }
-
-    #[test]
-    fn utf16_round_trip_astral() {
-        // "a\u{1F600}b": 'a'=1B, grin=4B UTF-8 / 2 UTF-16 code units, 'b'=1B.
-        // UTF-8 offset after grin is 5; UTF-16 col is 3 (1 + 2).
-        let idx = LineIndex::new("a\u{1F600}b");
-        let utf8 = idx.line_col(TextSize::from(5));
-        assert_eq!(utf8, LineCol { line: 0, col: 5 });
-        let utf16 = idx.to_utf16(utf8);
-        assert_eq!(utf16, WideLineCol { line: 0, col: 3 });
-        let back = idx.from_utf16(utf16);
-        assert_eq!(back, utf8);
-    }
-
-    #[test]
-    fn line_range_last_line_open_ended() {
-        // "ab\ncd": line 0 = 0..3, line 1 = 3..u32::MAX sentinel.
-        let idx = LineIndex::new("ab\ncd");
-        assert_eq!(
-            idx.line_range(0),
-            Some(TextRange::new(TextSize::from(0), TextSize::from(3)))
-        );
-        assert_eq!(
-            idx.line_range(1),
-            Some(TextRange::new(TextSize::from(3), TextSize::from(u32::MAX)))
-        );
-        assert_eq!(idx.line_range(2), None);
+    fn positions_outside_the_text_are_clamped() {
+        let index = LineIndex::new("a\u{1F600}b\ncd");
+        let offset = |line, col| u32::from(index.offset(WideLineCol { line, col }));
+        assert_eq!(offset(0, 2), 1, "inside the emoji");
+        assert_eq!(offset(0, 99), 6, "past the first line");
+        assert_eq!(offset(1, 99), 9);
+        assert_eq!(offset(7, 0), 9);
+        assert_eq!(index.line_count(), 2);
     }
 }

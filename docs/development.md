@@ -1,71 +1,64 @@
 # Development
 
-Local-development workflow for contributors. Testing standards are
-graded to the rust-compiler bar (spec 0001 §17); the commands below
-match that surface.
-
-## Pre-commit hook
-
-After cloning, install the gate hook so `cargo xtask gate` runs on
-every commit:
+[`AGENTS.md`](../AGENTS.md) has the rules: which crate may use which, what is
+stable, and what needs permission.
 
 ```sh
-bash scripts/install-hooks.sh
+bash scripts/install-hooks.sh   # run the gate before every commit
+cargo xtask gate                # format, clippy, tests, docs, licences, invariants
+cargo xtask --help              # the rest
 ```
 
-The gate runs:
+## Tests
 
-- `cargo fmt --check`
-- `cargo clippy -D warnings`
-- `cargo test`
-- `cargo doc` with warnings denied
-- `cargo deny check`
-- `cargo xtask check`, the invariants that need no compiler
+What a crate prints is compared with golden files, `tests/golden/*.txt`. Each
+has many cases, an input and its output:
 
-against the workspace.
-
-## CI
-
-| Workflow | When | What |
-| --- | --- | --- |
-| `ci.yml` | every push and pull request | lint, tests per OS and per toolchain, coverage floors, TCK conformance reports, feature powerset, bench regression, fuzz replay, tree-sitter parity, SemVer |
-| `nightly.yml` | 03:00 UTC | deep fuzzing, Miri, at-scale benches, wasm size caps |
-| `weekly.yml` | Sunday | mutation testing, memory soak |
-
-A conformance report under `crates/cyrs-tck/tck/` that no longer matches
-fails the `coverage` job: run the tests with `--all-features` and commit
-the report they write.
-
-GitHub disables scheduled workflows after 60 days without repository
-activity. `gh workflow list --all` shows it; `gh workflow enable` undoes it.
-
-## Test commands
-
-```sh
-cargo test --workspace                              # unit + integration + snapshots
-cargo insta review                                  # snapshot review
-cargo llvm-cov --workspace --html                   # coverage
-cargo fuzz run fuzz_parser -- -max_total_time=300   # fuzz (nightly only)
-cargo mutants --config mutants.toml -p cyrs-sema                     # mutation testing
-cargo bench --workspace                             # criterion benchmarks
+```text
+MATCH (n) RETURN m
+----
+[E1001] `m`: unresolved variable `m`
+====
 ```
 
-## TCK regeneration
+To add a case, write the input and `----`, run `cargo xtask bless`, and read
+the diff. `cargo xtask bless -p cyrs-sema` does one crate.
 
-The TCK harness writes the rolling acceptance numbers cited in
-[`coverage.md`](./coverage.md). Spec 0001 §17.5 documents the
-regeneration workflow; the baseline files under
-[`crates/cyrs-tck/tck/`](../crates/cyrs-tck/tck/) carry the per-corpus
-preambles.
-
-## Release
-
-The release workflow lives in [`release-playbook.md`](./release-playbook.md).
-PRs are gated by `cargo-semver-checks`; see
-[`stability.md`](./stability.md) for the surface-by-surface stability
-contract.
+| Change to | Has to keep passing |
+| --- | --- |
+| the grammar | `cargo test -p cyrs-tck`, `cargo xtask tree-sitter-parity` |
+| the meaning of a query | results in `crates/cyrs-tck/tests/golden/gql.txt` |
+| plans | those, and the evaluator in `crates/cyrs-tck/src/eval` |
+| diagnostic codes | `BLESS=1 cargo test -p cyrs-diag --test docs` |
+| the C interface | `cargo xtask cbindgen` writes the header |
 
 ## Fuzzing
 
-Run-book and corpus management:
-[`fuzz-runbook.md`](./fuzz-runbook.md).
+Two targets, `text` for arbitrary bytes and `sentences` for sentences of the
+ISO grammar, run every layer: see [`fuzz/`](../fuzz).
+
+```sh
+cargo xtask fuzz sentences      # five minutes; needs nightly and cargo-fuzz
+```
+
+A crash becomes a golden test, and its input a seed.
+
+## Performance
+
+```sh
+cd benches
+cargo bench --bench frontend    # time per layer
+cargo bench --bench scaling     # fails if any layer is not linear
+cargo bench --bench soak        # fails if a long session grows
+```
+
+## CI
+
+| When | Workflow | What |
+| --- | --- | --- |
+| push, pull request | `ci.yml` | lints and docs; tests on three systems and three toolchains; coverage floors; features one by one; tree-sitter parity; benchmarks against the base; the fuzz corpus; SemVer |
+| every night | `nightly.yml` | 40 minutes of fuzzing per target, Miri, benchmarks against last week, WebAssembly |
+| Sundays | `weekly.yml` | mutation testing, four hours of soaking |
+
+GitHub stops scheduled workflows when a repository is quiet for 60 days.
+`gh workflow list --all` shows it and `gh workflow enable` undoes it.

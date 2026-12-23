@@ -1,443 +1,211 @@
-//! Cypher value-level type system (spec 0001 §7.2).
-//!
-//! # `Type` vs `VarKind`
-//!
-//! `VarKind` (from `cyrs-hir`) is a **structural binder kind**: it
-//! records what syntactic construct *produced* a variable — a node pattern,
-//! a relationship pattern, a path assignment, or a general value binder.
-//! `VarKind` is set once, at binding time, and never changes.
-//!
-//! [`Type`] is the **computed value type** of an expression: what kind of
-//! Cypher value flows through that expression at query evaluation time.
-//! Types are inferred by the type-inference pass (cy-c6g) using a small
-//! unification engine. A node variable has `VarKind::Node` and `Type::Node(_)`,
-//! but a function call returning a boolean has `VarKind::Value` and
-//! `Type::Bool`. Do not conflate the two.
-//!
-//! # Type lattice
-//!
-//! ```text
-//!   Any
-//!    ├─ Null
-//!    ├─ Bool
-//!    ├─ Num ─── Int
-//!    │      └── Float
-//!    ├─ String
-//!    ├─ Date
-//!    ├─ Datetime
-//!    ├─ List(T)
-//!    ├─ Map(fields)
-//!    ├─ Node(labels?)
-//!    ├─ Relationship(type?)
-//!    ├─ Path
-//!    └─ Union(T₁ | T₂ | …)
-//!   Unknown  (inference failure / "bottom from above")
-//! ```
-//!
-//! `Any` is the **universal super-type**: schema-free queries yield
-//! `Any`-typed property reads, and `Any` unifies with everything without
-//! error. `Unknown` is the inference-failure sentinel — produced when
-//! conflicting constraints cannot be resolved — and propagates through
-//! subsequent inference steps silently so we emit at most one error per
-//! root cause.
-//!
-//! `Num` is a numeric super-type covering `Int ∪ Float` (spec §7.2).
-//! It is used during arithmetic unification: `Int + Float` widens to `Num`.
-//! Division of `Int / Int` stays `Int` (openCypher semantics, no automatic
-//! promotion).
-//!
-//! `Union` represents the join of two or more types at a branching point
-//! (e.g., `CASE` arms, or `RETURN` over alternation branches). The
-//! contained `Vec<Type>` is always **sorted and de-duplicated** so that two
-//! structurally equal unions have identical byte representations. Use
-//! [`Type::union`] to construct canonicalised unions.
+//! The types that checking infers (spec §7.2).
 
-use smol_str::SmolStr;
 use std::collections::BTreeMap;
+use std::fmt;
 
-/// Cypher value-level type. Spec §7.2.
+use cyrs_hir::{TypeKind, TypeRef};
+use cyrs_schema::PropertyType;
+use cyrs_schema::builtins::Kinds;
+use smol_str::SmolStr;
+
+/// What is known about a value.
 ///
-/// See the [module-level documentation](self) for the distinction between
-/// `Type` (inferred, expression-level) and `VarKind` (structural, binding-level).
-//
-// NOTE (cy-2i9.1): heavily matched across the workspace.  Marking
-// `#[non_exhaustive]` would force wildcard arms at every cross-crate
-// match site; deferred to a follow-up bead.  See `docs/stability.md`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Every type admits null, as in the language itself, so nullability is not
+/// tracked. [`Type::Any`] means nothing is known and is never an error.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[allow(missing_docs)]
 pub enum Type {
-    /// Universal super-type. Property reads without schema are `Any`.
+    #[default]
     Any,
-    /// The `null` literal type.
     Null,
-    /// Boolean.
     Bool,
-    /// 64-bit integer.
     Int,
-    /// 64-bit IEEE-754 float.
     Float,
-    /// Numeric super-type: `Int ∨ Float`. Used during arithmetic unification.
+    /// `Int` or `Float`.
     Num,
-    /// UTF-8 string.
     String,
-    /// Calendar date (ISO 8601).
+    Bytes,
     Date,
-    /// Date-time (ISO 8601 with time zone). v1 temporal cap (spec §19).
+    Time,
     Datetime,
-    /// Homogeneous list; element type is boxed to avoid infinite size.
+    Duration,
     List(Box<Type>),
-    /// Structural map. When field types are known (schema-aware mode), the
-    /// map carries a `BTreeMap<SmolStr, Type>` so that field order is stable
-    /// and equality / hashing are deterministic. An empty map means "any map".
-    Map(BTreeMap<SmolStr, Type>),
-    /// A graph node, optionally constrained to a set of labels.
-    Node(Option<LabelSet>),
-    /// A graph relationship, optionally constrained to a single type name.
-    Relationship(Option<SmolStr>),
-    /// A graph path (sequence of alternating nodes and relationships).
+    /// Fields when they are known.
+    Map(Option<BTreeMap<SmolStr, Type>>),
+    /// Labels, one of which the node has, when they are known.
+    Node(Option<Vec<SmolStr>>),
+    /// Types, one of which the relationship has, when they are known.
+    Relationship(Option<Vec<SmolStr>>),
     Path,
-    /// Sum type for alternation branches. Always sorted and de-duplicated.
-    /// Use [`Type::union`] to construct; never build the variant directly.
-    Union(Vec<Type>),
-    /// Inference-failure sentinel. Propagates silently to suppress cascades.
-    Unknown,
-}
-
-/// An ordered, de-duplicated set of label names.
-///
-/// Labels are stored in a `Vec<SmolStr>` sorted lexicographically so that
-/// equality is structural and `Hash` is deterministic (spec §17.14).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LabelSet(pub Vec<SmolStr>);
-
-impl LabelSet {
-    /// Construct a `LabelSet` from an iterator, sorting and de-duplicating.
-    pub fn new(labels: impl IntoIterator<Item = SmolStr>) -> Self {
-        let mut v: Vec<SmolStr> = labels.into_iter().collect();
-        v.sort_unstable();
-        v.dedup();
-        LabelSet(v)
-    }
+    Graph,
+    Table,
 }
 
 impl Type {
-    // -----------------------------------------------------------------------
-    // Convenience constructors
-    // -----------------------------------------------------------------------
-
-    /// `Num` — the numeric super-type (`Int ∨ Float`).
-    #[inline]
-    pub fn num() -> Self {
-        Type::Num
+    /// A list of `element`.
+    #[must_use]
+    pub fn list(element: Type) -> Type {
+        Type::List(Box::new(element))
     }
 
-    /// Wrap a type as nullable: `T → Union([T, Null])`.
-    ///
-    /// If `inner` is already `Null` or `Any`, returns it unchanged (both
-    /// already admit `null`). If `inner` is `Unknown`, returns `Unknown`.
-    pub fn nullable(inner: Type) -> Self {
-        match &inner {
-            Type::Null | Type::Any | Type::Unknown => inner,
-            Type::Union(members) if members.contains(&Type::Null) => inner,
-            _ => Type::union([inner, Type::Null]),
-        }
-    }
-
-    /// Construct a canonicalised `Union` from an iterator of types.
-    ///
-    /// Canonicalisation rules:
-    /// 1. Flatten nested `Union`s.
-    /// 2. Remove duplicates.
-    /// 3. Sort by the derived `Ord` on `Type` for a stable representation.
-    /// 4. If after flattening the set has zero members, return `Unknown`.
-    /// 5. If it has exactly one member, return that member directly (no
-    ///    singleton `Union`).
-    pub fn union(types: impl IntoIterator<Item = Type>) -> Self {
-        let mut members: Vec<Type> = Vec::new();
-        for t in types {
-            match t {
-                Type::Union(inner) => members.extend(inner),
-                other => members.push(other),
-            }
-        }
-        // De-duplicate (requires sort first so consecutive dupes collapse).
-        members.sort();
-        members.dedup();
-
-        match members.len() {
-            0 => Type::Unknown,
-            1 => members.remove(0),
-            _ => Type::Union(members),
-        }
-    }
-
-    /// Return `true` if this type admits the `null` value.
-    pub fn is_nullable(&self) -> bool {
+    /// The kinds of value this type admits.
+    #[must_use]
+    pub fn kinds(&self) -> Kinds {
         match self {
-            Type::Null | Type::Any | Type::Unknown => true,
-            Type::Union(members) => members.contains(&Type::Null),
-            _ => false,
+            Type::Any | Type::Null => Kinds::ANY,
+            Type::Bool => Kinds::BOOL,
+            Type::Int => Kinds::INT,
+            Type::Float => Kinds::FLOAT,
+            Type::Num => Kinds::NUMBER,
+            Type::String => Kinds::STRING,
+            Type::Bytes => Kinds::BYTES,
+            Type::Date | Type::Time | Type::Datetime => Kinds::INSTANT,
+            Type::Duration => Kinds::DURATION,
+            Type::List(_) => Kinds::LIST,
+            Type::Map(_) => Kinds::MAP,
+            Type::Node(_) => Kinds::NODE,
+            Type::Relationship(_) => Kinds::EDGE,
+            Type::Path => Kinds::PATH,
+            Type::Graph => Kinds::GRAPH,
+            Type::Table => Kinds::TABLE,
         }
     }
 
-    /// Return `true` if this is the `Any` super-type.
-    #[inline]
-    pub fn is_any(&self) -> bool {
-        matches!(self, Type::Any)
+    /// Whether a value of this type can be one of `kinds`.
+    #[must_use]
+    pub fn is(&self, kinds: Kinds) -> bool {
+        self.kinds().intersects(kinds)
     }
 
-    /// Return `true` if this is the `Unknown` sentinel.
-    #[inline]
-    pub fn is_unknown(&self) -> bool {
-        matches!(self, Type::Unknown)
+    /// The type of the elements, when this is a list.
+    #[must_use]
+    pub fn element(&self) -> Type {
+        match self {
+            Type::List(element) => (**element).clone(),
+            _ => Type::Any,
+        }
     }
 
-    /// Return `true` if this type is numeric (`Int`, `Float`, or `Num`).
-    pub fn is_numeric(&self) -> bool {
+    /// The most precise type that admits both.
+    #[must_use]
+    pub fn join(self, other: Type) -> Type {
+        let names = |a: Option<Vec<SmolStr>>, b: Option<Vec<SmolStr>>| {
+            let (mut a, b) = (a?, b?);
+            a.extend(b);
+            a.sort_unstable();
+            a.dedup();
+            Some(a)
+        };
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Type::Null, x) | (x, Type::Null) => x,
+            (a, b) if a.numeric() && b.numeric() => Type::Num,
+            (Type::List(a), Type::List(b)) => Type::list(a.join(*b)),
+            (Type::Map(_), Type::Map(_)) => Type::Map(None),
+            (Type::Node(a), Type::Node(b)) => Type::Node(names(a, b)),
+            (Type::Relationship(a), Type::Relationship(b)) => Type::Relationship(names(a, b)),
+            _ => Type::Any,
+        }
+    }
+
+    fn numeric(&self) -> bool {
         matches!(self, Type::Int | Type::Float | Type::Num)
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+impl From<&PropertyType> for Type {
+    fn from(ty: &PropertyType) -> Type {
+        match ty {
+            PropertyType::String | PropertyType::Enum(..) => Type::String,
+            PropertyType::Int => Type::Int,
+            PropertyType::Float => Type::Float,
+            PropertyType::Bool => Type::Bool,
+            PropertyType::Date => Type::Date,
+            PropertyType::Datetime => Type::Datetime,
+            PropertyType::List(element) => Type::list(Type::from(&**element)),
+            PropertyType::Opaque(_) | PropertyType::Any => Type::Any,
+        }
+    }
+}
+
+impl From<&TypeRef> for Type {
+    fn from(ty: &TypeRef) -> Type {
+        match &ty.kind {
+            TypeKind::Any | TypeKind::AnyProperty | TypeKind::Unknown(_) => Type::Any,
+            TypeKind::Null | TypeKind::Nothing => Type::Null,
+            TypeKind::Bool => Type::Bool,
+            TypeKind::String(_) => Type::String,
+            TypeKind::Bytes(_) => Type::Bytes,
+            TypeKind::Int { .. } => Type::Int,
+            TypeKind::Decimal { .. } => Type::Num,
+            TypeKind::Float { .. } => Type::Float,
+            TypeKind::Date => Type::Date,
+            TypeKind::Time(_) => Type::Time,
+            TypeKind::DateTime(_) => Type::Datetime,
+            TypeKind::Duration(_) => Type::Duration,
+            TypeKind::Path => Type::Path,
+            TypeKind::List(element, _) => {
+                Type::list(element.as_deref().map_or(Type::Any, Type::from))
+            }
+            TypeKind::Record(fields) => Type::Map(fields.as_ref().map(|fields| {
+                let field = |f: &cyrs_hir::Field| (f.name.clone(), Type::from(&f.ty));
+                fields.iter().map(field).collect()
+            })),
+            TypeKind::Union(types) => {
+                let joined = types.iter().map(Type::from).reduce(Type::join);
+                joined.unwrap_or_default()
+            }
+            TypeKind::Node(node) => {
+                let labels = node.as_deref().map(|n| n.shape.labels.clone());
+                Type::Node(labels.filter(|labels| !labels.is_empty()))
+            }
+            TypeKind::Edge(edge) => {
+                let labels = edge.as_deref().map(|e| e.shape.labels.clone());
+                Type::Relationship(labels.filter(|labels| !labels.is_empty()))
+            }
+            TypeKind::Graph(_) => Type::Graph,
+            TypeKind::Table(_) => Type::Table,
+        }
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Type::List(element) if **element != Type::Any => write!(f, "List<{element}>"),
+            Type::Null => f.write_str("Null"),
+            Type::Num => f.write_str("Num"),
+            Type::Date => f.write_str("Date"),
+            Type::Time => f.write_str("Time"),
+            Type::Datetime => f.write_str("Datetime"),
+            other => other.kinds().fmt(f),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // -----------------------------------------------------------------------
-    // Equality and hash
-    // -----------------------------------------------------------------------
-
     #[test]
-    fn type_equality_same_variant() {
-        assert_eq!(Type::Bool, Type::Bool);
-        assert_eq!(Type::Int, Type::Int);
-        assert_eq!(Type::Any, Type::Any);
-        assert_eq!(Type::Unknown, Type::Unknown);
+    fn join_keeps_what_both_sides_share() {
+        assert_eq!(Type::Int.join(Type::Null), Type::Int);
+        assert_eq!(Type::Int.join(Type::Float), Type::Num);
+        assert_eq!(Type::Int.join(Type::String), Type::Any);
+        let mixed = Type::list(Type::Int).join(Type::list(Type::String));
+        assert_eq!(mixed, Type::list(Type::Any));
     }
 
     #[test]
-    fn type_equality_different_variants() {
-        assert_ne!(Type::Int, Type::Float);
-        assert_ne!(Type::Any, Type::Null);
-        assert_ne!(Type::Bool, Type::Unknown);
+    fn unknown_values_fit_everywhere() {
+        assert!(Type::Any.is(Kinds::INT) && Type::Null.is(Kinds::PATH));
+        assert!(Type::Num.is(Kinds::INT) && !Type::Float.is(Kinds::INT));
     }
 
     #[test]
-    fn type_list_equality() {
-        let a = Type::List(Box::new(Type::Int));
-        let b = Type::List(Box::new(Type::Int));
-        let c = Type::List(Box::new(Type::Float));
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-    }
-
-    #[test]
-    fn type_map_equality() {
-        let mut m1 = BTreeMap::new();
-        m1.insert(SmolStr::new("x"), Type::Int);
-        let mut m2 = BTreeMap::new();
-        m2.insert(SmolStr::new("x"), Type::Int);
-        assert_eq!(Type::Map(m1), Type::Map(m2));
-    }
-
-    #[test]
-    fn type_node_equality() {
-        let a = Type::Node(None);
-        let b = Type::Node(None);
-        assert_eq!(a, b);
-
-        let c = Type::Node(Some(LabelSet::new([SmolStr::new("Person")])));
-        let d = Type::Node(Some(LabelSet::new([SmolStr::new("Person")])));
-        assert_eq!(c, d);
-        assert_ne!(a, c);
-    }
-
-    // -----------------------------------------------------------------------
-    // LabelSet canonicalisation
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn label_set_dedup_and_sort() {
-        let ls = LabelSet::new([
-            SmolStr::new("Zebra"),
-            SmolStr::new("Apple"),
-            SmolStr::new("Apple"),
-        ]);
-        assert_eq!(ls.0, vec![SmolStr::new("Apple"), SmolStr::new("Zebra")]);
-    }
-
-    // -----------------------------------------------------------------------
-    // nullable roundtrip
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn nullable_wraps_non_null_type() {
-        let t = Type::nullable(Type::Int);
-        // Should be Union([Int, Null]) in canonical order.
-        // Ord: Null < Int (they appear in enum order, Null before Int).
-        assert_eq!(t, Type::union([Type::Int, Type::Null]));
-    }
-
-    #[test]
-    fn nullable_idempotent_on_null() {
-        assert_eq!(Type::nullable(Type::Null), Type::Null);
-    }
-
-    #[test]
-    fn nullable_idempotent_on_any() {
-        assert_eq!(Type::nullable(Type::Any), Type::Any);
-    }
-
-    #[test]
-    fn nullable_idempotent_on_unknown() {
-        assert_eq!(Type::nullable(Type::Unknown), Type::Unknown);
-    }
-
-    #[test]
-    fn nullable_idempotent_when_already_nullable_union() {
-        let already = Type::union([Type::Int, Type::Null]);
-        let double = Type::nullable(already.clone());
-        assert_eq!(already, double);
-    }
-
-    // -----------------------------------------------------------------------
-    // Union canonicalisation
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn union_order_insensitive() {
-        let a = Type::union([Type::Int, Type::Bool]);
-        let b = Type::union([Type::Bool, Type::Int]);
-        assert_eq!(a, b, "Union must be order-insensitive");
-    }
-
-    #[test]
-    fn union_deduplicates() {
-        let t = Type::union([Type::Int, Type::Int, Type::Bool]);
-        let expected = Type::union([Type::Int, Type::Bool]);
-        assert_eq!(t, expected);
-    }
-
-    #[test]
-    fn union_flattens_nested_unions() {
-        let inner = Type::union([Type::Int, Type::Bool]);
-        let outer = Type::union([inner, Type::String]);
-        let flat = Type::union([Type::Int, Type::Bool, Type::String]);
-        assert_eq!(outer, flat);
-    }
-
-    #[test]
-    fn union_singleton_unwraps() {
-        let t = Type::union([Type::Int]);
-        assert_eq!(t, Type::Int);
-    }
-
-    #[test]
-    fn union_empty_is_unknown() {
-        let t = Type::union(std::iter::empty());
-        assert_eq!(t, Type::Unknown);
-    }
-
-    // -----------------------------------------------------------------------
-    // Any / Unknown semantics
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn any_is_not_unknown() {
-        assert_ne!(Type::Any, Type::Unknown);
-        assert!(Type::Any.is_any());
-        assert!(!Type::Any.is_unknown());
-    }
-
-    #[test]
-    fn unknown_is_not_any() {
-        assert!(Type::Unknown.is_unknown());
-        assert!(!Type::Unknown.is_any());
-    }
-
-    #[test]
-    fn any_is_nullable() {
-        assert!(Type::Any.is_nullable());
-    }
-
-    #[test]
-    fn null_is_nullable() {
-        assert!(Type::Null.is_nullable());
-    }
-
-    #[test]
-    fn bool_is_not_nullable() {
-        assert!(!Type::Bool.is_nullable());
-    }
-
-    // -----------------------------------------------------------------------
-    // Num super-type
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn num_is_distinct_variant() {
-        assert_ne!(Type::Num, Type::Int);
-        assert_ne!(Type::Num, Type::Float);
-        assert!(Type::num().is_numeric());
-        assert!(Type::Int.is_numeric());
-        assert!(Type::Float.is_numeric());
-        assert!(!Type::Bool.is_numeric());
-    }
-
-    // -----------------------------------------------------------------------
-    // Hash is deterministic for BTreeMap-backed Map
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn map_type_hash_is_stable() {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        fn hash_it(t: &Type) -> u64 {
-            let mut h = DefaultHasher::new();
-            t.hash(&mut h);
-            h.finish()
-        }
-
-        let mut m1 = BTreeMap::new();
-        m1.insert(SmolStr::new("a"), Type::Int);
-        m1.insert(SmolStr::new("b"), Type::Bool);
-
-        let mut m2 = BTreeMap::new();
-        // Insert in reverse order — BTreeMap normalises, so hash must match.
-        m2.insert(SmolStr::new("b"), Type::Bool);
-        m2.insert(SmolStr::new("a"), Type::Int);
-
-        assert_eq!(
-            hash_it(&Type::Map(m1)),
-            hash_it(&Type::Map(m2)),
-            "Map hash must be insertion-order-independent"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Union hash is deterministic
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn union_hash_is_stable() {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        fn hash_it(t: &Type) -> u64 {
-            let mut h = DefaultHasher::new();
-            t.hash(&mut h);
-            h.finish()
-        }
-
-        let a = Type::union([Type::Int, Type::Bool]);
-        let b = Type::union([Type::Bool, Type::Int]);
-        assert_eq!(
-            hash_it(&a),
-            hash_it(&b),
-            "Union hash must be order-insensitive"
-        );
+    fn display() {
+        assert_eq!(Type::list(Type::Int).to_string(), "List<Int>");
+        assert_eq!(Type::list(Type::Any).to_string(), "List");
+        assert_eq!(Type::Node(None).to_string(), "Node");
     }
 }

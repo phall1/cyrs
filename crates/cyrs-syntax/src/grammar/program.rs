@@ -33,6 +33,7 @@ pub(crate) fn source_file(p: &mut Parser<'_>) {
             err.complete(p, ERROR);
         }
     }
+    p.finish_skipped();
     m.complete(p, SOURCE_FILE);
 }
 
@@ -83,7 +84,9 @@ pub(crate) fn statement(p: &mut Parser<'_>) {
     while let Some(keywords) = binding_keywords(p, 0) {
         binding_definition(p, keywords);
     }
-    if !p.at(NEXT_KW) {
+    if p.at(NEXT_KW) {
+        p.error(sc::EXPECTED_STATEMENT, "expected a query before NEXT");
+    } else {
         composite_query(p);
     }
     while p.at(NEXT_KW) {
@@ -92,8 +95,9 @@ pub(crate) fn statement(p: &mut Parser<'_>) {
         if p.at(YIELD_KW) {
             clause::yield_clause(p);
         }
-        // Tolerate a trailing NEXT while the user is still typing.
-        if !p.at_end() {
+        if p.at_end() {
+            p.error(sc::EXPECTED_STATEMENT, "expected a query after NEXT");
+        } else {
             composite_query(p);
         }
         next.complete(p, NEXT_TAIL);
@@ -103,13 +107,17 @@ pub(crate) fn statement(p: &mut Parser<'_>) {
 
 /// Number of tokens in a `GRAPH | PROPERTY GRAPH | TABLE | BINDING TABLE |
 /// VALUE` prefix that defines a variable, if there is one `n` ahead.
-fn binding_keywords(p: &Parser<'_>, n: usize) -> Option<usize> {
+pub(crate) fn binding_keywords(p: &Parser<'_>, n: usize) -> Option<usize> {
     let len = match (p.nth(n), p.nth(n + 1)) {
         (PROPERTY_KW, GRAPH_KW) | (BINDING_KW, TABLE_KW) => 2,
         (GRAPH_KW | TABLE_KW | VALUE_KW, _) => 1,
         _ => return None,
     };
-    (p.nth_name(n + len) && p.nth(n + len) != IN_KW).then_some(len)
+    // The last word can be the name of the variable, and so can `GRAPH` or
+    // `TABLE`: only what follows tells.
+    let name = n + len;
+    let defines = p.nth(name + 1) == EQ || types::nth_annotation(p, name + 1, p.nth(name - 1));
+    (p.nth_free_name(name) && defines).then_some(len)
 }
 
 /// `(GRAPH | TABLE | VALUE) name (typed? type)? '=' initializer` (GQL §10).
@@ -131,12 +139,13 @@ fn initializer(p: &mut Parser<'_>, kind: crate::SyntaxKind) {
         types::optional_annotation(p);
     }
     p.expect(EQ, sc::EXPECTED_EQ_BINDING, "expected `=` and a value");
+    let saved = std::mem::replace(&mut p.context.in_definition, true);
     match kind {
-        GRAPH_KW => catalog::object_ref(p),
-        TABLE_KW if p.at(L_BRACE) => block(p),
-        TABLE_KW => catalog::object_ref(p),
+        TABLE_KW if p.at(L_BRACE) && expression::block_follows(p, 0) => block(p),
+        GRAPH_KW | TABLE_KW => catalog::object_ref(p),
         _ => expression::required(p, sc::EXPECTED_SESSION_VALUE_EXPR, "expected a value"),
     }
+    p.context.in_definition = saved;
 }
 
 /// Linear queries joined by set operators (GQL §14.2).

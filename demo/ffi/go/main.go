@@ -1,77 +1,56 @@
-// Go smoke test for the cyrs-ffi C ABI.  Spec 0004 §10.2.
-//
-// Build:
-//
-//	cargo build -p cyrs-ffi --release
-//	cd demo/ffi/go
-//	CGO_LDFLAGS="-L../../../target/release -lcypher_ffi" go run main.go
-//
-// The program dlopens the produced `libcyrs_ffi.{dylib,so}`, runs
-// `cypher_check` on a malformed query (`MATCH (n RETURN n` — unclosed
-// paren), and prints every diagnostic to stdout.  Exit code 0 iff at
-// least one diagnostic was reported.
-
+// Checks a query through the C interface of cyrs. See ../README.md.
 package main
 
 /*
 #cgo CFLAGS: -I../../../crates/cyrs-ffi/include
+#cgo LDFLAGS: -L${SRCDIR}/../../../target/release -lcyrs_ffi -Wl,-rpath,${SRCDIR}/../../../target/release
 #include <stdlib.h>
-#include <string.h>
 #include "cypher.h"
 */
 import "C"
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
+	"log"
 	"unsafe"
 )
 
+type response struct {
+	Op          string
+	Message     string
+	Diagnostics []struct{ Code, Message string }
+}
+
+func ask(session *C.CypherSession, request map[string]any) (response, error) {
+	var answer response
+	text, err := json.Marshal(request)
+	if err != nil {
+		return answer, err
+	}
+	in := C.CString(string(text))
+	defer C.free(unsafe.Pointer(in))
+	out := C.cypher_request(session, in, C.size_t(len(text)))
+	defer C.cypher_string_free(out)
+	err = json.Unmarshal([]byte(C.GoString(out)), &answer)
+	if err == nil && answer.Op == "error" {
+		err = fmt.Errorf("cyrs: %s", answer.Message)
+	}
+	return answer, err
+}
+
 func main() {
-	proto := C.cypher_proto_version()
-	if proto != 1 {
-		fmt.Fprintf(os.Stderr, "unexpected proto_version: %d (want 1)\n", proto)
-		os.Exit(2)
-	}
-	fmt.Printf("cypher_proto_version() = %d\n", proto)
+	session := C.cypher_session_new()
+	defer C.cypher_session_free(session)
 
-	db := C.cypher_database_new()
-	if db == nil {
-		fmt.Fprintln(os.Stderr, "cypher_database_new returned NULL")
-		os.Exit(2)
+	answer, err := ask(session, map[string]any{"op": "check", "text": "MATCH (n) RETURN m"})
+	if err != nil {
+		log.Fatal(err)
 	}
-	defer C.cypher_database_free(db)
-
-	src := "MATCH (n RETURN n"
-	cSrc := C.CString(src)
-	defer C.free(unsafe.Pointer(cSrc))
-
-	list := C.cypher_check(db, cSrc, C.size_t(len(src)))
-	if list == nil {
-		// Fall back to cypher_last_error for context.
-		errPtr := C.cypher_last_error()
-		err := C.GoString(errPtr)
-		fmt.Fprintf(os.Stderr, "cypher_check returned NULL: %s\n", err)
-		os.Exit(2)
+	if len(answer.Diagnostics) != 1 {
+		log.Fatalf("expected one diagnostic, got %d", len(answer.Diagnostics))
 	}
-	defer C.cypher_diagnostic_list_free(list)
-
-	n := C.cypher_diagnostic_list_len(list)
-	fmt.Printf("%d diagnostic(s) for %q:\n", n, src)
-	for i := C.size_t(0); i < n; i++ {
-		code := C.GoString(C.cypher_diagnostic_code(list, i))
-		severity := C.GoString(C.cypher_diagnostic_severity(list, i))
-		msg := C.GoString(C.cypher_diagnostic_message(list, i))
-		sl := C.cypher_diagnostic_start_line(list, i)
-		sc := C.cypher_diagnostic_start_col(list, i)
-		el := C.cypher_diagnostic_end_line(list, i)
-		ec := C.cypher_diagnostic_end_col(list, i)
-		fmt.Printf("  [%s] %s %d:%d-%d:%d — %s\n", code, severity, sl, sc, el, ec, msg)
+	for _, d := range answer.Diagnostics {
+		fmt.Println(d.Code, d.Message)
 	}
-
-	if n < 1 {
-		fmt.Fprintln(os.Stderr, "expected at least one diagnostic; got zero")
-		os.Exit(1)
-	}
-	fmt.Println("OK")
 }

@@ -39,9 +39,11 @@ pub(crate) fn catalog_statement(p: &mut Parser<'_>) {
         return;
     }
     p.bump_keyword();
-    let graph_type = !schema && p.eat(TYPE_KW);
+    let graph_type = !schema && at_graph_type(p, create) && p.eat(TYPE_KW);
     program::if_exists(p, create);
+    p.context.in_create = create && !schema && !graph_type;
     catalog_name(p, schema);
+    p.context.in_create = false;
     let kind = match (create, schema, graph_type) {
         (false, ..) => CATALOG_DROP_STMT,
         (_, true, _) => CATALOG_CREATE_SCHEMA_STMT,
@@ -55,6 +57,40 @@ pub(crate) fn catalog_statement(p: &mut Parser<'_>) {
         }
     };
     m.complete(p, kind);
+}
+
+/// `TYPE name`. A graph can have that name too, as in `CREATE GRAPH type ANY`
+/// or `CREATE GRAPH type t`.
+fn at_graph_type(p: &Parser<'_>, create: bool) -> bool {
+    let schema = matches!(
+        p.nth(1),
+        SLASH | DOT_DOT | SUBST_PARAM | HOME_SCHEMA_KW | CURRENT_SCHEMA_KW
+    ) || (p.nth(1) == DOT && p.nth(2) == SLASH);
+    let end = after_dots(p, 1);
+    let source = matches!(p.nth(end), AS_KW | LIKE_KW | COPY_KW | L_BRACE);
+    let named = schema || nth_segment(p, 1) || p.nth(1) == IF_KW || (end > 1 && source);
+    let typed = types::nth_annotation(p, 1, GRAPH_KW)
+        || (create && !schema && ends(p, after_dots(p, 2)))
+        || (create && p.nth(1) == SUBST_PARAM && ends(p, 2));
+    p.at(TYPE_KW) && named && !typed
+}
+
+/// Where the dotted names end that go on `n` tokens ahead.
+fn after_dots(p: &Parser<'_>, mut n: usize) -> usize {
+    while p.nth(n) == DOT {
+        n += 2;
+    }
+    n
+}
+
+/// The statement ends `n` tokens ahead.
+fn ends(p: &Parser<'_>, n: usize) -> bool {
+    let next = p.nth(n);
+    super::clause::CLAUSE_START.contains(next)
+        || matches!(
+            next,
+            EOF | SEMI | R_BRACE | NEXT_KW | SESSION_KW | COMMIT_KW | ROLLBACK_KW
+        )
 }
 
 fn catalog_name(p: &mut Parser<'_>, schema: bool) {
@@ -82,9 +118,7 @@ fn graph_definition(p: &mut Parser<'_>) {
     {
         graph_type_ref(p);
     }
-    if p.at(AS_KW) {
-        graph_source(p);
-    } else if p.at(LIKE_KW) {
+    if p.at(AS_KW) || p.at(LIKE_KW) {
         graph_source(p);
     }
 }
@@ -157,7 +191,8 @@ fn graph_type_source(p: &mut Parser<'_>) {
 /// one. `USE a.b` stays a path; whether `a` is a variable is up to name
 /// resolution.
 pub(crate) fn object_ref(p: &mut Parser<'_>) {
-    if p.at(VARIABLE_KW) && expression::nth_operand(p, 1) {
+    let is_name = program::binding_keywords(p, 1).is_some();
+    if p.at(VARIABLE_KW) && expression::nth_operand(p, 1) && !is_name {
         let m = p.start();
         p.bump(VARIABLE_KW);
         reference_expression(p);
@@ -170,22 +205,28 @@ pub(crate) fn object_ref(p: &mut Parser<'_>) {
 }
 
 fn reference_expression(p: &mut Parser<'_>) {
-    let saved = std::mem::replace(&mut p.no_brace, true);
+    let saved = (p.context.no_brace, p.context.in_object);
+    (p.context.no_brace, p.context.in_object) = (true, false);
     if expression::primary(p).is_none() {
         p.error(
             sc::EXPECTED_OBJECT_REF,
             "expected a graph, table or schema reference",
         );
     }
-    p.no_brace = saved;
+    (p.context.no_brace, p.context.in_object) = saved;
 }
 
 /// `VALUE {`, `CAST (`, `PATH [` and friends start expressions, not paths.
 fn at_call(p: &Parser<'_>) -> bool {
     p.at_name() && matches!(p.nth(1), L_PAREN | L_BRACK)
         || (p.at(VALUE_KW) && p.nth(1) == L_BRACE)
+        || (p.at(RECORD_KW) && p.nth(1) == L_BRACE && !expression::block_follows(p, 1))
         || (p.at(LET_KW) && p.nth_name(1))
-        || (p.at_name() && p.nth(1) == STRING_LITERAL)
+        || (p.at_name() && !at_schema(p) && p.nth(1) == STRING_LITERAL)
+}
+
+fn at_schema(p: &Parser<'_>) -> bool {
+    matches!(p.current(), HOME_SCHEMA_KW | CURRENT_SCHEMA_KW)
 }
 
 fn at_reference(p: &Parser<'_>) -> bool {
@@ -226,16 +267,30 @@ fn reference_path(p: &mut Parser<'_>) {
     }
     let path = p.start();
     let mut segments = 0;
+    // A lone `/` is the root schema; `/ /g` is graph `g` in it.
     while p.at(SLASH) {
-        p.bump(SLASH);
-        if at_segment(p) {
-            p.bump_any();
-            segments += 1;
+        let is_root = absolute && segments == 0;
+        let ends = if is_root {
+            // `AT / TABLE t = …`
+            !p.context.in_create && program::binding_keywords(p, 1).is_some()
         } else {
-            // A lone `/` is the root schema.
-            if segments > 0 {
+            p.context.in_object && nth_operand(p, 1)
+        };
+        let named = nth_segment(p, 1) && !ends;
+        if !named && !is_root {
+            // `$$t / 2` is a division.
+            let next = p.nth(1);
+            if next == EOF || (super::clause::CLAUSE_START.contains(next) && next != LET_KW) {
+                p.bump(SLASH);
                 p.error(sc::EXPECTED_IDENT, "expected identifier after `/`");
             }
+            break;
+        }
+        p.bump(SLASH);
+        if named {
+            p.bump_any();
+            segments += 1;
+        } else if !(p.at(SLASH) && nth_segment(p, 1)) {
             break;
         }
     }
@@ -245,19 +300,36 @@ fn reference_path(p: &mut Parser<'_>) {
         path.abandon(p);
     }
     // `/dir/schema graph` and `$$schema graph`: the name follows directly.
-    if at_segment(p) {
+    let done =
+        program::binding_keywords(p, 0).is_some() || (p.context.in_object && nth_operand(p, 0));
+    // `CREATE GRAPH ./g t` and `CREATE GRAPH /s/g t`: `t` is its type.
+    let is_type = !absolute || (p.context.in_create && ends(p, after_dots(p, 1)));
+    if nth_segment(p, 0) && !done && !(segments > 0 && is_type) {
         p.bump_any();
     }
     dotted_names(p);
     m.complete(p, CATALOG_REF);
 }
 
-fn at_segment(p: &Parser<'_>) -> bool {
-    p.nth_free_name(0) || p.nth_double_quoted(0)
+/// The token `n` ahead can be part of a path.
+pub(crate) fn nth_segment(p: &Parser<'_>, n: usize) -> bool {
+    p.nth_free_name(n) || p.nth_double_quoted(n)
+}
+
+/// The token `n` ahead starts an operand, as in `$$t / GRAPH $$g` and
+/// `$$t / f(1)`, although it could be part of a path.
+pub(crate) fn nth_operand(p: &Parser<'_>, n: usize) -> bool {
+    match (p.nth(n), p.nth(n + 1)) {
+        (_, SUBST_PARAM | L_PAREN) | (PROPERTY_KW, GRAPH_KW) | (BINDING_KW, TABLE_KW) => true,
+        (GRAPH_KW | TABLE_KW, _) => expression::object_follows(p, n + 1),
+        _ => false,
+    }
 }
 
 fn dotted_names(p: &mut Parser<'_>) {
-    while p.eat(DOT) {
+    // In `CREATE GRAPH g ./t` and `CREATE GRAPH g .t` the type starts there.
+    while p.at(DOT) && p.nth(1) != SLASH && !(p.context.in_create && ends(p, 2)) {
+        p.bump(DOT);
         p.key(sc::EXPECTED_IDENT, "expected identifier after `.`");
     }
 }
@@ -266,7 +338,7 @@ fn dotted_names(p: &mut Parser<'_>) {
 pub(crate) fn procedure_ref(p: &mut Parser<'_>) {
     let m = p.start();
     if at_reference(p) {
-        if p.at_identifier() {
+        if p.at_identifier() && !at_schema(p) {
             p.bump_any();
             dotted_names(p);
         } else {

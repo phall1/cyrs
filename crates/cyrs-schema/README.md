@@ -1,25 +1,9 @@
 # cyrs-schema
 
-[![crates.io](https://img.shields.io/crates/v/cyrs-schema.svg)](https://crates.io/crates/cyrs-schema)
-[![docs.rs](https://img.shields.io/docsrs/cyrs-schema)](https://docs.rs/cyrs-schema)
-[![CI](https://github.com/phall1/cyrs/actions/workflows/ci.yml/badge.svg)](https://github.com/phall1/cyrs/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.94-blue)](https://github.com/phall1/cyrs/blob/main/rust-toolchain.toml)
-[![License: Apache-2.0 OR MIT](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg)](#license)
+Labels, relationship types, properties, functions and procedures that queries
+are checked against: a trait to implement, and one implementation that reads
+TOML or JSON.
 
-Schema types and the `SchemaProvider` trait for the Cypher / GQL frontend.
-Consumer-supplied — the frontend never ships a hard-coded schema. See spec
-0001 §8.
+Part of [cyrs](https://github.com/phall1/cyrs), a front end for Cypher and GQL.
 
-For the full story — architecture, dependency graph, and testing bar — see
-the [repo-root README](https://github.com/phall1/cyrs#readme).
-
-## License
-
-Licensed under either of
-
-- Apache License, Version 2.0
-  ([LICENSE-APACHE](https://github.com/phall1/cyrs/blob/main/LICENSE-APACHE))
-- MIT license
-  ([LICENSE-MIT](https://github.com/phall1/cyrs/blob/main/LICENSE-MIT))
-
-at your option.
+Licensed under Apache-2.0 or MIT, as you prefer.

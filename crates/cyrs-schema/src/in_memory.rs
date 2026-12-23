@@ -11,10 +11,7 @@ use std::collections::BTreeMap;
 
 use smol_str::SmolStr;
 
-use crate::{
-    Cardinality, EndpointDecl, FunctionSignature, ParamDecl, ProcedureSignature, PropertyDecl,
-    SchemaProvider,
-};
+use crate::{Cardinality, EndpointDecl, ParamDecl, PropertyDecl, SchemaProvider};
 
 /// A declared relationship type. The file-format counterpart to
 /// [`EndpointDecl`]: one rel type may permit many `(start, end)` label
@@ -142,76 +139,6 @@ impl SchemaProvider for InMemorySchema {
             }
         }
         out
-    }
-
-    fn inverse_of(&self, _rel_type: &str) -> Option<SmolStr> {
-        None
-    }
-
-    fn function(&self, _name: &str) -> Option<FunctionSignature> {
-        None
-    }
-
-    fn procedure(&self, _name: &str) -> Option<ProcedureSignature> {
-        None
-    }
-
-    fn schema_digest(&self) -> [u8; 32] {
-        // Deterministic, content-addressed. A simple FNV-1a variant
-        // walks the canonical BTreeMap iteration; callers who want
-        // cryptographic strength wrap with SHA-256 at their boundary.
-        let mut acc: [u8; 32] = [0; 32];
-        let mut h = fnv1a_64_init();
-        for (name, props) in &self.labels {
-            fnv1a_64_str(&mut h, "L:");
-            fnv1a_64_str(&mut h, name);
-            for p in props {
-                fnv1a_64_str(&mut h, "p:");
-                fnv1a_64_str(&mut h, &p.name);
-                fnv1a_64_str(&mut h, if p.required { "!" } else { "?" });
-            }
-        }
-        for (name, r) in &self.rel_types {
-            fnv1a_64_str(&mut h, "R:");
-            fnv1a_64_str(&mut h, name);
-            for l in &r.start_labels {
-                fnv1a_64_str(&mut h, "s:");
-                fnv1a_64_str(&mut h, l);
-            }
-            for l in &r.end_labels {
-                fnv1a_64_str(&mut h, "e:");
-                fnv1a_64_str(&mut h, l);
-            }
-            for p in &r.properties {
-                fnv1a_64_str(&mut h, "p:");
-                fnv1a_64_str(&mut h, &p.name);
-            }
-        }
-        for (name, p) in &self.parameters {
-            fnv1a_64_str(&mut h, "P:");
-            fnv1a_64_str(&mut h, name);
-            if let Some(d) = &p.default {
-                fnv1a_64_str(&mut h, "=");
-                fnv1a_64_str(&mut h, d);
-            }
-        }
-        // Smear the 64-bit hash across the 32-byte buffer deterministically.
-        for (i, byte) in acc.iter_mut().enumerate() {
-            let rot = u32::try_from(i).unwrap_or(0).wrapping_mul(7);
-            *byte = u8::try_from(h.rotate_left(rot) & 0xff).unwrap_or(0);
-        }
-        acc
-    }
-}
-
-fn fnv1a_64_init() -> u64 {
-    0xcbf2_9ce4_8422_2325
-}
-
-fn fnv1a_64_str(h: &mut u64, s: &str) {
-    for b in s.as_bytes() {
-        *h ^= u64::from(*b);
-        *h = h.wrapping_mul(0x100_0000_01b3);
     }
 }
 
@@ -402,36 +329,5 @@ mod tests {
             .build()
             .expect("builds");
         assert!(s.relationship_endpoints("R").is_empty());
-    }
-
-    #[test]
-    fn schema_digest_is_deterministic() {
-        let build = || {
-            InMemorySchema::builder()
-                .add_label(
-                    SmolStr::new("Person"),
-                    vec![PropertyDecl {
-                        name: SmolStr::new("name"),
-                        ty: crate::PropertyType::String,
-                        required: true,
-                    }],
-                )
-                .build()
-                .expect("builds")
-        };
-        assert_eq!(build().schema_digest(), build().schema_digest());
-    }
-
-    #[test]
-    fn schema_digest_changes_on_observable_change() {
-        let a = InMemorySchema::builder()
-            .add_label(SmolStr::new("A"), vec![])
-            .build()
-            .expect("builds");
-        let b = InMemorySchema::builder()
-            .add_label(SmolStr::new("B"), vec![])
-            .build()
-            .expect("builds");
-        assert_ne!(a.schema_digest(), b.schema_digest());
     }
 }

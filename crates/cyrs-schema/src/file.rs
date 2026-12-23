@@ -108,6 +108,59 @@ impl From<BuilderError> for SchemaLoadError {
     }
 }
 
+/// Which array of tables a [`Declaration`] is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclarationKind {
+    /// `[[label]]`
+    Label,
+    /// `[[rel_type]]`
+    RelationshipType,
+    /// `[[parameter]]`
+    Parameter,
+}
+
+/// Where a schema file declares a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    /// What it declares.
+    pub kind: DeclarationKind,
+    /// The name.
+    pub name: SmolStr,
+    /// The bytes of the name, without its quotes.
+    pub range: std::ops::Range<usize>,
+}
+
+/// Every name a schema file declares; none if it is not valid TOML.
+#[must_use]
+pub fn declarations(input: &str) -> Vec<Declaration> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Names {
+        label: Vec<Named>,
+        rel_type: Vec<Named>,
+        parameter: Vec<Named>,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        name: toml::Spanned<SmolStr>,
+    }
+    let names: Names = toml::from_str(input).unwrap_or_default();
+    let of = |kind, tables: Vec<Named>| {
+        tables.into_iter().map(move |table| {
+            let quoted = table.name.span();
+            Declaration {
+                kind,
+                range: quoted.start + 1..quoted.end - 1,
+                name: table.name.into_inner(),
+            }
+        })
+    };
+    of(DeclarationKind::Label, names.label)
+        .chain(of(DeclarationKind::RelationshipType, names.rel_type))
+        .chain(of(DeclarationKind::Parameter, names.parameter))
+        .collect()
+}
+
 // ============================================================
 // serde-shaped intermediate structs
 // ============================================================
@@ -340,7 +393,7 @@ impl PropertyEntry {
     fn from_decl(d: &PropertyDecl) -> Self {
         Self {
             name: d.name.to_string(),
-            ty: render_type(&d.ty),
+            ty: d.ty.in_file(),
             required: d.required,
         }
     }
@@ -362,7 +415,7 @@ impl ParameterEntry {
     fn from_decl(d: &ParamDecl) -> Self {
         Self {
             name: d.name.to_string(),
-            ty: render_type(&d.ty),
+            ty: d.ty.in_file(),
             default: d.default.as_ref().map(parse_default_literal),
         }
     }
@@ -399,24 +452,6 @@ fn parse_type(input: &str) -> Result<PropertyType, SchemaLoadError> {
         "NULL" => PropertyType::Opaque(SmolStr::new("NULL")),
         other => return Err(SchemaLoadError::BadType(other.to_owned())),
     })
-}
-
-fn render_type(ty: &PropertyType) -> String {
-    match ty {
-        PropertyType::String => "STRING".to_owned(),
-        PropertyType::Int => "INTEGER".to_owned(),
-        PropertyType::Float => "FLOAT".to_owned(),
-        PropertyType::Bool => "BOOLEAN".to_owned(),
-        PropertyType::Date => "DATE".to_owned(),
-        PropertyType::Datetime => "DATETIME".to_owned(),
-        PropertyType::List(inner) => format!("LIST<{}>", render_type(inner)),
-        // Enum / Any are not expressible in the v0 file format (spec
-        // 0002 §20). Render Enum with its type name and Any as MAP so
-        // round-trip still produces valid TOML. A later spec may add
-        // richer syntax.
-        PropertyType::Opaque(n) | PropertyType::Enum(n, _) => n.to_string(),
-        PropertyType::Any => "MAP".to_owned(),
-    }
 }
 
 fn parse_default_literal(s: &SmolStr) -> toml::Value {
@@ -478,19 +513,17 @@ mod tests {
     }
 
     #[test]
-    fn render_type_round_trips_primitives() {
-        for (s, _t) in [
-            ("STRING", PropertyType::String),
-            ("INTEGER", PropertyType::Int),
-            ("FLOAT", PropertyType::Float),
-            ("BOOLEAN", PropertyType::Bool),
-            ("DATE", PropertyType::Date),
-            ("DATETIME", PropertyType::Datetime),
+    fn types_are_written_as_they_are_read() {
+        for text in [
+            "STRING",
+            "INTEGER",
+            "FLOAT",
+            "BOOLEAN",
+            "DATE",
+            "DATETIME",
+            "LIST<LIST<MAP>>",
         ] {
-            let t = parse_type(s).unwrap();
-            assert_eq!(render_type(&t), s);
+            assert_eq!(parse_type(text).unwrap().in_file(), text);
         }
-        let nested = parse_type("LIST<LIST<INTEGER>>").unwrap();
-        assert_eq!(render_type(&nested), "LIST<LIST<INTEGER>>");
     }
 }

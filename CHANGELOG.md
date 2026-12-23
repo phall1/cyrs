@@ -1,28 +1,62 @@
 # Changelog
 
-All notable changes to the `cyrs` workspace are documented here.
-The format is based on [Keep a Changelog][kac]; each published crate
-adheres to [Semantic Versioning][semver].  See the
-per-crate `CHANGELOG.md` under each `crates/<name>/` for crate-scoped
-entries — this file only captures workspace-level events (toolchain
-bumps, cross-cutting gates, coordinated releases).  See spec 0001 §18.
-
-[kac]: https://keepachangelog.com/en/1.1.0/
-[semver]: https://semver.org/spec/v2.0.0.html
+For all crates, which are released together. The format is that of
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+All of GQL, on new foundations. Nearly every Rust API changed, so this has to
+be 0.2.0. Why, and what of the specs no longer holds, is in
+[spec 0006](./docs/specs/0006-one-pipeline.md).
+
+### Upgrading from 0.1
+
+- **To analyse a query**, call `cyrs::analyze(text, &options)`. It returns
+  diagnostics, program, types and plan.
+- **`cyrs-ast` is gone.** Use `cyrs-hir` for what a query says, or the tree of
+  `cyrs-syntax` for how it is written.
+- **HIR:** `cyrs_hir::lower(&parse)` returns a `Program`, for any number of
+  statements. It holds all variables, scopes and references.
+- **Plans** are one list of operators per statement in place of the read and
+  write trees: `cyrs_plan::plan(&program)`. As JSON they have `version` 2.
+- **Schemas:** the methods of `SchemaProvider` that nothing used are gone
+  (`StandardLibrary`, `schema_digest`, `inverse_of`, function categories).
+  Remove `inverse_of` from `schema.toml`.
+- **Agent, C, WebAssembly:** protocol version 2. The C and WebAssembly
+  interfaces are one call that takes a request and returns a response, both
+  JSON.
+- **Diagnostics:** 35 codes are retired. `E2010` and `E2012` are warnings now.
+  See the [list](./docs/diagnostics.md).
+- **Features** of `cyrs-lang` that select layers are gone. Depend on the layer.
+- **Command line:** `--dialect` wins over the manifest.
+
 ### Added
 
-### Changed
-
-### Deprecated
-
-### Removed
+- All 574 productions of the grammar of ISO/IEC 39075:2024, with a plan or an
+  error for each: sessions, transactions, catalog and graph types, `SELECT`,
+  `FOR`, `LET`, set operators, subqueries, quantified and simplified paths,
+  path modes, label expressions, all types and literals.
+- `cypher plan` and `cypher explain`, which were placeholders.
+- Lint levels in `cypher-project.toml` have an effect.
+- A tree-sitter grammar for the same language.
+- Tests that run plans and compare the results with the openCypher TCK.
 
 ### Fixed
 
-### Security
+- Every statement of a file is checked, not only the first, and errors in names
+  and types are reported where they are, not at the start of the file.
+- Constructs that were parsed and then dropped are planned or reported.
+- `IN`, `IS NULL`, `STARTS WITH` and the like bind tighter than `=`, and `^` is
+  left-associative.
+- The formatter changed the meaning of some queries, and ignored its options.
+- `E3011` rejected `(:Person)-[:KNOWS]->(:Person)`.
+- `cypher schema diff` and `lint` take a relationship type without
+  `start_labels` or `end_labels` to connect any label, as the format says.
+- `1.5M` stays an exact number.
+- `cypher project load` with a relative path found no files.
+- A panic ends the request and not the process that hosts the library.
+- Hostile input can neither overflow the stack nor take more than linear time.
 
 ## [0.1.0] — 2026-05-10
 
@@ -126,12 +160,3 @@ JSON API, and CLI.
 - VS Code extension is a scaffold (cy-9w5 landed); not yet
   published to the marketplace.
 - Lints: `pedantic` is on; `restriction` is not.
-
-<!--
-Maintainer notes:
-
-* Workspace-level entries should be cross-cutting (toolchain, CI gates,
-  shared deps, spec-wide feature flags, coordinated release cadence).
-* Crate-local work goes into the crate's own `crates/<name>/CHANGELOG.md`.
-* Every line must cite a bead id and a spec section.
--->

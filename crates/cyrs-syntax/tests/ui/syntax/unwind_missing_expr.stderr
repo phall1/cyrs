@@ -1,3 +1,0 @@
-error[E0053]: expected expression after UNWIND
- --> unwind_missing_expr.cypher:7
-

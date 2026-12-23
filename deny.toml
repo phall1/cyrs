@@ -64,6 +64,8 @@ allow = [
 ]
 # Require high confidence before accepting a detected SPDX expression.
 confidence-threshold = 0.9
+# The list is a policy, not an inventory.
+unused-allowed-license = "allow"
 
 # ---------------------------------------------------------------------------
 # Bans (duplicate / wildcard versions)
@@ -72,11 +74,9 @@ confidence-threshold = 0.9
 # Warn on duplicate crate versions so maintainers are aware; not all
 # duplicates are avoidable (e.g. transitive deps from separate ecosystems).
 multiple-versions = "warn"
-# Wildcard version requirements (`*`) for external deps are forbidden.
-# NOTE: cargo-deny treats `workspace = true` path deps as wildcards; we
-# set this to "warn" so internal workspace member deps are not erroneously
-# blocked.  True external wildcard deps will still surface as warnings.
-wildcards = "warn"
+# No `*` versions, except of crates in this workspace.
+wildcards = "deny"
+allow-wildcard-paths = true
 
 # Intentional duplicates (transitive, not directly controllable):
 #
@@ -92,12 +92,6 @@ version = "1"
 [[bans.skip]]
 name    = "hashbrown"
 version = "0.14"
-
-# wit-bindgen 0.51 vs 0.57: pulled transitively through wasip2/wasip3 via
-#   getrandom→tempfile.  No direct control.
-[[bans.skip]]
-name    = "wit-bindgen"
-version = "0.51"
 
 # ---------------------------------------------------------------------------
 # Sources (only crates.io; no unvetted registries or git sources)

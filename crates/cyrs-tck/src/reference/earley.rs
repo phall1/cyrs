@@ -7,6 +7,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::g4::{Expr, Grammar};
 
+/// A production, the position of the dot in it, and where it began.
+type Item = (u32, u32, u32);
+
 /// Grammar symbol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sym {
@@ -194,14 +197,12 @@ impl Bnf {
             input: input.clone(),
             completed: HashSet::new(),
         };
-        // An item is (production, dot, origin).
-        let mut sets: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); input.len() + 1];
-        let mut waiting: Vec<HashMap<u32, Vec<(u32, u32, u32)>>> =
-            vec![HashMap::new(); input.len() + 1];
+        let mut sets: Vec<Vec<Item>> = vec![Vec::new(); input.len() + 1];
+        let mut waiting: Vec<HashMap<u32, Vec<Item>>> = vec![HashMap::new(); input.len() + 1];
         sets[0].extend(self.by_lhs[self.start as usize].iter().map(|&p| (p, 0, 0)));
         for at in 0..=input.len() {
             let here = u32::try_from(at).expect("input fits u32");
-            let mut seen: HashSet<(u32, u32, u32)> = sets[at].iter().copied().collect();
+            let mut seen: HashSet<Item> = sets[at].iter().copied().collect();
             let mut i = 0;
             while i < sets[at].len() {
                 let (prod, dot, origin) = sets[at][i];
@@ -250,7 +251,7 @@ pub struct Chart<'g> {
     bnf: &'g Bnf,
     input: Vec<Option<u32>>,
     /// (production, start, end) of every completed item.
-    completed: HashSet<(u32, u32, u32)>,
+    completed: HashSet<Item>,
 }
 
 impl<'g> Chart<'g> {
@@ -283,7 +284,7 @@ impl<'g> Chart<'g> {
 /// Top-down walk of the chart that keeps only items on a complete parse.
 struct Walk<'c, 'g> {
     chart: &'c Chart<'g>,
-    spans: HashSet<(u32, u32, u32)>,
+    spans: HashSet<Item>,
     fits: HashMap<(u32, u32, u32, u32), bool>,
 }
 

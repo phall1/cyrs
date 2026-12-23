@@ -16,7 +16,6 @@
 Feature: Composite1 - UNION composite query conjunction
 
   # ISO/IEC 39075:2024 §15.2 — bare UNION between two linear queries.
-  @covers:compositeQueryExpression,compositeQueryStatement,compositeQueryPrimary,queryConjunction,setOperator,simpleQueryStatement,simpleLinearQueryStatement,linearQueryStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [1] UNION of two linear queries
     Given an empty graph
     When executing query:
@@ -28,7 +27,6 @@ Feature: Composite1 - UNION composite query conjunction
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.4 — UNION ALL (setOperator + setQuantifier).
-  @covers:compositeQueryExpression,compositeQueryStatement,compositeQueryPrimary,queryConjunction,setOperator,setQuantifier,simpleQueryStatement,linearQueryStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [2] UNION ALL preserves multiplicity
     Given an empty graph
     When executing query:
@@ -40,7 +38,6 @@ Feature: Composite1 - UNION composite query conjunction
     Then no side effects
 
   # ISO/IEC 39075:2024 §15.1 — three-way left-associative composite chain.
-  @covers:compositeQueryExpression,compositeQueryStatement,compositeQueryPrimary,queryConjunction,setOperator,simpleQueryStatement,linearQueryStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [3] Three-way UNION chain
     Given an empty graph
     When executing query:
@@ -53,17 +50,15 @@ Feature: Composite1 - UNION composite query conjunction
       """
     Then no side effects
 
-  # ISO/IEC 39075:2024 §15.1 / §16.4 — chain mixing UNION ALL and UNION
-  # (the latter is set-distinct by default).
-  @covers:compositeQueryExpression,compositeQueryStatement,compositeQueryPrimary,queryConjunction,setOperator,setQuantifier,linearQueryStatement,returnStatement,simpleMatchStatement,matchStatement
-  Scenario: [4] Chained UNION ALL then UNION
+  # ISO/IEC 39075:2024 §15.1 / §16.4 — every operator of a chain must be the same.
+  Scenario: [4] Chained UNION ALL
     Given an empty graph
     When executing query:
       """
       MATCH (n:Person) RETURN n.name AS name
       UNION ALL
       MATCH (n:Company) RETURN n.name AS name
-      UNION
+      UNION ALL
       MATCH (n:Pet) RETURN n.name AS name
       """
     Then no side effects

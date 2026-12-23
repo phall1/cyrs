@@ -1,3 +1,0 @@
-error[E0009]: expected '(' to start a node pattern
- --> named_path_missing_eq.cypher:6
-

@@ -1,9 +1,5 @@
-//! Cypher language server — stdio entry point. Spec 0001 §14.
-//!
-//! All server logic lives in the `cyrs_lsp` library module (`src/lib.rs`).
-//! This binary just wires tracing + `Connection::stdio()` to
-//! [`cyrs_lsp::serve`] so integration tests can reuse the same server
-//! code against `Connection::memory()` in-process (bead cy-d48).
+//! The language server on standard input and output. Logs go to standard
+//! error; `CYPHER_LSP_LOG` sets the filter.
 
 #![forbid(unsafe_code)]
 
@@ -19,11 +15,10 @@ fn main() -> Result<()> {
         )
         .init();
 
-    tracing::info!("cyrs-lsp starting (spec 0001 §14)");
-
     let (connection, io_threads) = Connection::stdio();
     let result = cyrs_lsp::serve(&connection);
+    // The writer stops when nothing can send to it any more.
+    drop(connection);
     io_threads.join()?;
-    tracing::info!("cyrs-lsp shutting down");
     result
 }

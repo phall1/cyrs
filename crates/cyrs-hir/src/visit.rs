@@ -1,537 +1,344 @@
-//! HIR visitor surface (cy-emb2).
-//!
-//! A [`Visitor`] trait + family of `walk_*` free functions, modelled on
-//! `syn::visit::Visit` and `rustc_ast::visit::Visitor`. Every default
-//! `visit_*` method delegates to the matching `walk_*` free function so
-//! impls only override the productions they care about; recursion into
-//! sub-nodes happens automatically.
-//!
-//! This is the trait surface embedders need to walk an HIR
-//! [`Statement`] without hand-rolling a `match` tree over every variant.
-//! See `docs/embedder-issues/0002-hir-walk-traits.md` for the embedder
-//! migration story.
-//!
-//! # Style note
-//!
-//! The `walk_*` functions intentionally keep one arm per HIR variant
-//! even when several arms have identical bodies. The shape mirrors the
-//! grammar one-to-one so a future variant addition produces a
-//! `non_exhaustive` compile error at exactly the right line, and so
-//! per-variant overrides remain easy to grep for.
-//!
-//! # Mutation
-//!
-//! This module is **read-only**: `&` references everywhere. A
-//! mutating `MutVisitor` / `walk_*_mut` family doubles the public
-//! surface and is intentionally deferred to a follow-up bead.
-//!
-//! # Example
-//!
-//! ```
-//! use cyrs_hir::{Expr, VarId, lower::lower_statement};
-//! use cyrs_hir::visit::{Visitor, walk_expr};
-//!
-//! /// Collects every variable reference (`Expr::Var`) reachable from a
-//! /// statement. Models the kind of pass an embedder needs when migrating
-//! /// off a hand-rolled AST walker.
-//! #[derive(Default)]
-//! struct VarCollector {
-//!     vars: Vec<VarId>,
-//! }
-//!
-//! impl Visitor for VarCollector {
-//!     fn visit_expr(&mut self, e: &Expr) {
-//!         if let Expr::Var(v) = e {
-//!             self.vars.push(*v);
-//!         }
-//!         walk_expr(self, e);
-//!     }
-//! }
-//!
-//! let stmt = lower_statement("MATCH (a) RETURN a").expect("clean input lowers");
-//! let mut c = VarCollector::default();
-//! c.visit_statement(&stmt);
-//! assert!(!c.vars.is_empty());
-//! ```
+//! Walking expressions and patterns.
 
-// Walk functions deliberately keep one arm per grammar production even
-// when bodies coincide — see the module-level "Style note".
-#![allow(clippy::match_same_arms)]
+#[allow(clippy::wildcard_imports)]
+use crate::model::*;
 
-use crate::{
-    Clause, Expr, MapProjectionItem, Pattern, PatternElement, PatternPart, Projection, RemoveItem,
-    SetItem, Statement, UnionArm, YieldItem,
-};
-
-/// Read-only HIR visitor.
-///
-/// Default method bodies dispatch to the corresponding `walk_*` free
-/// function, which in turn calls back into the visitor. Override only
-/// the methods whose productions you care about; recursion into the
-/// rest of the tree happens automatically.
-///
-/// To stop recursion at a node, override the relevant `visit_*` method
-/// and do **not** call the matching `walk_*`.
-pub trait Visitor: Sized {
-    fn visit_statement(&mut self, stmt: &Statement) {
-        walk_statement(self, stmt);
-    }
-
-    fn visit_union_arm(&mut self, arm: &UnionArm) {
-        walk_union_arm(self, arm);
-    }
-
-    fn visit_clause(&mut self, clause: &Clause) {
-        walk_clause(self, clause);
-    }
-
-    fn visit_pattern(&mut self, pattern: &Pattern) {
-        walk_pattern(self, pattern);
-    }
-
-    fn visit_pattern_part(&mut self, part: &PatternPart) {
-        walk_pattern_part(self, part);
-    }
-
-    fn visit_pattern_element(&mut self, element: &PatternElement) {
-        walk_pattern_element(self, element);
-    }
-
-    fn visit_projection(&mut self, projection: &Projection) {
-        walk_projection(self, projection);
-    }
-
-    fn visit_set_item(&mut self, item: &SetItem) {
-        walk_set_item(self, item);
-    }
-
-    fn visit_remove_item(&mut self, item: &RemoveItem) {
-        walk_remove_item(self, item);
-    }
-
-    fn visit_yield_item(&mut self, item: &YieldItem) {
-        walk_yield_item(self, item);
-    }
-
-    fn visit_expr(&mut self, expr: &Expr) {
-        walk_expr(self, expr);
-    }
-
-    fn visit_map_projection_item(&mut self, item: &MapProjectionItem) {
-        walk_map_projection_item(self, item);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// walk_* free functions
-// ---------------------------------------------------------------------------
-
-pub fn walk_statement<V: Visitor>(v: &mut V, s: &Statement) {
-    for clause in &s.clauses {
-        v.visit_clause(clause);
-    }
-    for arm in &s.unions {
-        v.visit_union_arm(arm);
-    }
-}
-
-pub fn walk_union_arm<V: Visitor>(v: &mut V, arm: &UnionArm) {
-    for clause in &arm.clauses {
-        v.visit_clause(clause);
-    }
-}
-
-pub fn walk_clause<V: Visitor>(v: &mut V, c: &Clause) {
-    match c {
-        Clause::Match { pattern, .. } => v.visit_pattern(pattern),
-        Clause::Where { predicate, .. } => v.visit_expr(predicate),
-        Clause::With {
-            projections,
-            filter,
-            ..
-        } => {
-            for p in projections {
-                v.visit_projection(p);
-            }
-            if let Some(f) = filter {
-                v.visit_expr(f);
+macro_rules! children {
+    ($name:ident, $page:ident, $iter:ident $(, $m:tt)?) => {
+        /// Call `f` on every direct sub-expression, including those in
+        /// patterns, but not on nested queries.
+        pub fn $name(expr: &$($m)? Expr, f: &mut dyn FnMut(&$($m)? Expr)) {
+            match &$($m)? expr.kind {
+                ExprKind::Error
+                | ExprKind::Literal(_)
+                | ExprKind::Var(_)
+                | ExprKind::Param(_)
+                | ExprKind::CaseOperand
+                | ExprKind::ExistsQuery(_)
+                | ExprKind::ValueQuery(_) => {}
+                ExprKind::Prop(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => {
+                    f(base);
+                }
+                ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+                    f(a);
+                    f(b);
+                }
+                ExprKind::Slice(base, from, to) => {
+                    f(base);
+                    for e in from.$iter() {
+ f(e);
+ }
+                    for e in to.$iter() {
+ f(e);
+ }
+                }
+                ExprKind::List(items) | ExprKind::Path(items) => items.$iter().for_each(f),
+                ExprKind::Map(entries) => entries.$iter().for_each(|(_, e)| f(e)),
+                ExprKind::MapProjection(base, items) => {
+                    f(base);
+                    for item in items {
+                        if let MapItem::Entry(_, value) = item {
+                            f(value);
+                        }
+                    }
+                }
+                ExprKind::Call { args, .. } => args.$iter().for_each(f),
+                ExprKind::Aggregate(aggregate) => aggregate.args.$iter().for_each(f),
+                ExprKind::Is { operand, test, .. } => {
+                    f(operand);
+                    if let Predicate::SourceOf(e) | Predicate::DestinationOf(e) = test {
+                        f(e);
+                    }
+                }
+                ExprKind::Case {
+                    operand,
+                    arms,
+                    otherwise,
+                } => {
+                    for e in operand.$iter() {
+ f(e);
+ }
+                    for (condition, result) in arms {
+                        f(condition);
+                        f(result);
+                    }
+                    for e in otherwise.$iter() {
+ f(e);
+ }
+                }
+                ExprKind::ListComprehension {
+                    list,
+                    filter,
+                    value,
+                    ..
+                } => {
+                    f(list);
+                    for e in filter.$iter() {
+ f(e);
+ }
+                    for e in value.$iter() {
+ f(e);
+ }
+                }
+                ExprKind::ListPredicate { list, filter, .. } => {
+                    f(list);
+                    for e in filter.$iter() {
+ f(e);
+ }
+                }
+                ExprKind::PatternComprehension { pattern, value } => {
+                    $page(pattern, f);
+                    f(value);
+                }
+                ExprKind::Exists(pattern) => $page(pattern, f),
+                ExprKind::Graph(object) => {
+                    if let ObjectRef::Expr(e) = &$($m)? **object {
+                        f(e);
+                    }
+                }
+                ExprKind::Table(table) => match &$($m)? **table {
+                    Initializer::Object(ObjectRef::Expr(e)) => f(e),
+                    Initializer::Value(e) => f(e),
+                    Initializer::Object(_) | Initializer::Query(_) => {}
+                },
+                ExprKind::Let(items, body) => {
+                    for item in items.$iter() {
+ f(&$($m)? item.value);
+ }
+                    f(body);
+                }
             }
         }
-        Clause::Return { projections, .. } => {
-            for p in projections {
-                v.visit_projection(p);
+
+        /// Call `f` on every expression directly in a pattern.
+        pub fn $page(pattern: &$($m)? GraphPattern, f: &mut dyn FnMut(&$($m)? Expr)) {
+            fn node(node: &$($m)? NodePattern, f: &mut dyn FnMut(&$($m)? Expr)) {
+                node.props.$iter().for_each(|(_, e)| f(e));
+                for e in node.filter.$iter() {
+ f(e);
+ }
             }
+            fn term(path: &$($m)? PathTerm, f: &mut dyn FnMut(&$($m)? Expr)) {
+                node(&$($m)? path.start, f);
+                for (step, end) in &$($m)? path.steps {
+                    match step {
+                        PathStep::Edge(edge) => {
+                            edge.props.$iter().for_each(|(_, e)| f(e));
+                            for e in edge.filter.$iter() {
+ f(e);
+ }
+                        }
+                        PathStep::Same => {}
+                        PathStep::Group(group) => {
+                            term(&$($m)? group.term, f);
+                            for e in group.filter.$iter() {
+ f(e);
+ }
+                        }
+                        PathStep::Union { terms, .. } => {
+                            for t in terms.$iter() {
+ term(t, f);
+ }
+                        }
+                    }
+                    node(end, f);
+                }
+            }
+            pattern.paths.$iter().for_each(|p| term(&$($m)? p.term, f));
+            for e in pattern.filter.$iter() {
+ f(e);
+ }
         }
-        Clause::Unwind { list, .. } => v.visit_expr(list),
-        Clause::Create { pattern, .. } => v.visit_pattern(pattern),
-        Clause::Merge {
+    };
+}
+
+children!(for_each_child, for_each_pattern_expr, iter);
+children!(for_each_child_mut, for_each_pattern_expr_mut, iter_mut, mut);
+
+/// Whether `test` holds for an expression or anything below it, not looking
+/// into nested queries.
+pub fn any_expr(expr: &Expr, test: &mut dyn FnMut(&Expr) -> bool) -> bool {
+    if test(expr) {
+        return true;
+    }
+    let mut found = false;
+    for_each_child(expr, &mut |child| found = found || any_expr(child, test));
+    found
+}
+
+/// Call `f` on the expressions directly in a clause, not on nested clauses.
+pub fn for_each_clause_expr(clause: &Clause, f: &mut dyn FnMut(&Expr)) {
+    let object = |object: &ObjectRef, f: &mut dyn FnMut(&Expr)| {
+        if let ObjectRef::Expr(e) = object {
+            f(e);
+        }
+    };
+    let type_source = |source: &GraphTypeSource, f: &mut dyn FnMut(&Expr)| {
+        if let GraphTypeSource::Like(graph) = source {
+            object(graph, f);
+        }
+    };
+    match &clause.kind {
+        ClauseKind::Match { pattern, .. } => for_each_pattern_expr(pattern, f),
+        ClauseKind::Filter(e) => f(e),
+        ClauseKind::Let(items) => items.iter().for_each(|item| f(&item.value)),
+        ClauseKind::For { list, .. } => f(list),
+        ClauseKind::Project(p) => {
+            p.items.iter().for_each(|item| f(&item.expr));
+            p.group_by.iter().flatten().for_each(&mut *f);
+            p.filter.iter().for_each(&mut *f);
+            for_each_page_expr(&p.page, f);
+        }
+        ClauseKind::Page(page) => for_each_page_expr(page, f),
+        ClauseKind::Call(call) => call.args.iter().flatten().for_each(f),
+        ClauseKind::Use(graph) => object(graph, f),
+        ClauseKind::Create(paths) => paths.iter().for_each(|p| for_each_path_expr(p, f)),
+        ClauseKind::Merge {
             pattern,
             on_create,
             on_match,
-            ..
         } => {
-            v.visit_pattern(pattern);
-            for it in on_create {
-                v.visit_set_item(it);
-            }
-            for it in on_match {
-                v.visit_set_item(it);
+            for_each_path_expr(pattern, f);
+            on_create
+                .iter()
+                .chain(on_match)
+                .for_each(|i| set_item(i, f));
+        }
+        ClauseKind::Set(items) => items.iter().for_each(|i| set_item(i, f)),
+        ClauseKind::Remove(items) => {
+            for item in items {
+                match item {
+                    RemoveItem::Property { target, key } => {
+                        f(target);
+                        computed_key(key, f);
+                    }
+                    RemoveItem::Labels { target, .. } => f(target),
+                }
             }
         }
-        Clause::Set { items, .. } => {
-            for it in items {
-                v.visit_set_item(it);
+        ClauseKind::Delete { targets, .. } => targets.iter().for_each(f),
+        ClauseKind::Catalog(Catalog::CreateGraph { ty, copy_of, .. }) => {
+            type_source(ty, f);
+            if let Some(graph) = copy_of {
+                object(graph, f);
             }
         }
-        Clause::Remove { items, .. } => {
-            for it in items {
-                v.visit_remove_item(it);
-            }
-        }
-        Clause::Delete { targets, .. } => {
-            for t in targets {
-                v.visit_expr(t);
-            }
-        }
-        Clause::Call { args, yields, .. } => {
-            for a in args {
-                v.visit_expr(a);
-            }
-            for y in yields {
-                v.visit_yield_item(y);
-            }
-        }
+        ClauseKind::Catalog(Catalog::CreateGraphType { source, .. }) => type_source(source, f),
+        ClauseKind::Catalog(_)
+        | ClauseKind::OptionalBlock(_)
+        | ClauseKind::Subquery { .. }
+        | ClauseKind::Finish => {}
     }
 }
 
-pub fn walk_pattern<V: Visitor>(v: &mut V, p: &Pattern) {
-    for part in &p.parts {
-        v.visit_pattern_part(part);
+fn for_each_page_expr(page: &Page, f: &mut dyn FnMut(&Expr)) {
+    page.order_by.iter().for_each(|key| f(&key.expr));
+    page.offset.iter().chain(&page.limit).for_each(f);
+}
+
+fn computed_key(key: &PropertyKey, f: &mut dyn FnMut(&Expr)) {
+    if let PropertyKey::Computed(e) = key {
+        f(e);
     }
 }
 
-pub fn walk_pattern_part<V: Visitor>(v: &mut V, p: &PatternPart) {
-    for e in &p.elements {
-        v.visit_pattern_element(e);
-    }
-}
-
-pub fn walk_pattern_element<V: Visitor>(v: &mut V, e: &PatternElement) {
-    match e {
-        PatternElement::Node { props, .. } | PatternElement::Rel { props, .. } => {
-            if let Some(props) = props {
-                v.visit_expr(props);
-            }
-        }
-    }
-}
-
-pub fn walk_projection<V: Visitor>(v: &mut V, p: &Projection) {
-    v.visit_expr(&p.expr);
-}
-
-pub fn walk_set_item<V: Visitor>(v: &mut V, item: &SetItem) {
+fn set_item(item: &SetItem, f: &mut dyn FnMut(&Expr)) {
     match item {
-        SetItem::Property { target, value, .. } => {
-            v.visit_expr(target);
-            v.visit_expr(value);
+        SetItem::Property { target, key, value } => {
+            f(target);
+            computed_key(key, f);
+            f(value);
         }
-        SetItem::Labels { .. } => {}
-        SetItem::AssignMap { map, .. } => {
-            v.visit_expr(map);
+        SetItem::Map { target, value, .. } => {
+            f(target);
+            f(value);
+        }
+        SetItem::Labels { target, .. } => f(target),
+    }
+}
+
+fn for_each_path_expr(path: &PathPattern, f: &mut dyn FnMut(&Expr)) {
+    for element in path.term.elements() {
+        element.props().iter().for_each(|(_, e)| f(e));
+        element.filter().into_iter().for_each(&mut *f);
+    }
+}
+
+/// A node or edge in a path.
+#[derive(Debug, Clone, Copy)]
+pub enum Element<'a> {
+    /// A node.
+    Node(&'a NodePattern),
+    /// An edge.
+    Edge(&'a EdgePattern),
+}
+
+impl<'a> Element<'a> {
+    /// Its variable.
+    #[must_use]
+    pub fn var(self) -> VarId {
+        match self {
+            Element::Node(n) => n.var,
+            Element::Edge(e) => e.var,
+        }
+    }
+
+    /// Its label expression.
+    #[must_use]
+    pub fn labels(self) -> Option<&'a LabelExpr> {
+        match self {
+            Element::Node(n) => n.labels.as_ref(),
+            Element::Edge(e) => e.labels.as_ref(),
+        }
+    }
+
+    /// Its inline properties.
+    #[must_use]
+    pub fn props(self) -> &'a [(smol_str::SmolStr, Expr)] {
+        match self {
+            Element::Node(n) => &n.props,
+            Element::Edge(e) => &e.props,
+        }
+    }
+
+    /// Its `WHERE`.
+    #[must_use]
+    pub fn filter(self) -> Option<&'a Expr> {
+        match self {
+            Element::Node(n) => n.filter.as_ref(),
+            Element::Edge(e) => e.filter.as_ref(),
+        }
+    }
+
+    /// Its source range.
+    #[must_use]
+    pub fn span(self) -> cyrs_syntax::TextRange {
+        match self {
+            Element::Node(n) => n.span,
+            Element::Edge(e) => e.span,
         }
     }
 }
 
-pub fn walk_remove_item<V: Visitor>(v: &mut V, item: &RemoveItem) {
-    match item {
-        RemoveItem::Property { target, .. } => v.visit_expr(target),
-        RemoveItem::Labels { .. } => {}
-    }
-}
-
-pub fn walk_yield_item<V: Visitor>(_v: &mut V, _item: &YieldItem) {
-    // YieldItem carries only names; nothing to recurse into.
-}
-
-pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expr) {
-    match e {
-        // Leaf expressions — nothing to recurse into.
-        Expr::Null
-        | Expr::Bool(_)
-        | Expr::Int(_)
-        | Expr::Float(_)
-        | Expr::String(_)
-        | Expr::Var(_)
-        | Expr::Param(_)
-        | Expr::Unresolved(_)
-        // cy-p1u5: ExistsSubqueryDeferred is an inert marker — the body
-        // is **not** lowered into HIR so there are no sub-expressions
-        // to walk. Treated as a leaf for visitor traversal; sema picks
-        // it up via the dialect-gate pass.
-        | Expr::ExistsSubqueryDeferred { .. } => {}
-
-        Expr::Prop { target, .. } => v.visit_expr(target),
-        Expr::Index { target, index } => {
-            v.visit_expr(target);
-            v.visit_expr(index);
-        }
-        Expr::Slice { target, start, end } => {
-            v.visit_expr(target);
-            if let Some(s) = start {
-                v.visit_expr(s);
-            }
-            if let Some(e) = end {
-                v.visit_expr(e);
+impl PathTerm {
+    /// Every node and edge in the path, including those in groups and
+    /// alternatives, in source order.
+    #[must_use]
+    pub fn elements(&self) -> Vec<Element<'_>> {
+        fn walk<'a>(term: &'a PathTerm, out: &mut Vec<Element<'a>>) {
+            out.push(Element::Node(&term.start));
+            for (step, end) in &term.steps {
+                match step {
+                    PathStep::Edge(edge) => out.push(Element::Edge(edge)),
+                    PathStep::Same => {}
+                    PathStep::Group(group) => walk(&group.term, out),
+                    PathStep::Union { terms, .. } => terms.iter().for_each(|t| walk(t, out)),
+                }
+                out.push(Element::Node(end));
             }
         }
-        Expr::List(items) => {
-            for it in items {
-                v.visit_expr(it);
-            }
-        }
-        Expr::Map(pairs) => {
-            for (_k, val) in pairs {
-                v.visit_expr(val);
-            }
-        }
-        Expr::Call { args, .. } => {
-            for a in args {
-                v.visit_expr(a);
-            }
-        }
-        Expr::BinOp { lhs, rhs, .. } => {
-            v.visit_expr(lhs);
-            v.visit_expr(rhs);
-        }
-        Expr::UnaryOp { operand, .. } => v.visit_expr(operand),
-        Expr::Case {
-            scrutinee,
-            arms,
-            otherwise,
-        } => {
-            if let Some(s) = scrutinee {
-                v.visit_expr(s);
-            }
-            for (cond, body) in arms {
-                v.visit_expr(cond);
-                v.visit_expr(body);
-            }
-            if let Some(o) = otherwise {
-                v.visit_expr(o);
-            }
-        }
-        Expr::IsNull { operand, .. } => v.visit_expr(operand),
-        Expr::InList { operand, list } => {
-            v.visit_expr(operand);
-            v.visit_expr(list);
-        }
-        Expr::PatternPredicate(pat) => v.visit_pattern(pat),
-        Expr::PatternComprehension {
-            pattern,
-            filter,
-            map_expr,
-            ..
-        } => {
-            v.visit_pattern(pattern);
-            if let Some(f) = filter {
-                v.visit_expr(f);
-            }
-            v.visit_expr(map_expr);
-        }
-        Expr::ListComprehension {
-            iterable,
-            filter,
-            map_expr,
-            ..
-        } => {
-            v.visit_expr(iterable);
-            if let Some(f) = filter {
-                v.visit_expr(f);
-            }
-            v.visit_expr(map_expr);
-        }
-        Expr::ListPredicate {
-            iterable,
-            predicate,
-            ..
-        } => {
-            v.visit_expr(iterable);
-            if let Some(p) = predicate {
-                v.visit_expr(p);
-            }
-        }
-        Expr::MapProjection { base, items } => {
-            v.visit_expr(base);
-            for it in items {
-                v.visit_map_projection_item(it);
-            }
-        }
-    }
-}
-
-pub fn walk_map_projection_item<V: Visitor>(v: &mut V, item: &MapProjectionItem) {
-    match item {
-        MapProjectionItem::PropCopy { .. } | MapProjectionItem::VarShorthand { .. } => {}
-        MapProjectionItem::Computed { value, .. } | MapProjectionItem::Aliased { value, .. } => {
-            v.visit_expr(value);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        Binding, Clause, Direction, Expr, HirId, Pattern, PatternElement, PatternPart, Projection,
-        RelLength, Statement, VarId, VarKind,
-    };
-    use cyrs_syntax::parse;
-    use smol_str::SmolStr;
-
-    fn fixture_stmt() -> Statement {
-        // Manually-constructed HIR for `MATCH (a:Person) WHERE a.age > 30 RETURN a`,
-        // exercising Match + Where + Return clauses with nested expression structure.
-        let root = parse("MATCH (a:Person) WHERE a.age > 30 RETURN a").syntax();
-        let mut stmt = Statement::new(root.text_range());
-
-        let var = VarId(0);
-        stmt.bindings.insert(
-            var,
-            Binding {
-                id: var,
-                name: SmolStr::new("a"),
-                kind: VarKind::Node,
-                defined_at: root.text_range(),
-            },
-        );
-
-        let match_id = stmt.alloc_id(root.clone());
-        let node_id = stmt.alloc_id(root.clone());
-        stmt.clauses.push(Clause::Match {
-            id: match_id,
-            optional: false,
-            pattern: Pattern {
-                parts: vec![PatternPart {
-                    named_as: None,
-                    shortest: crate::ShortestPath::No,
-                    elements: vec![PatternElement::Node {
-                        id: node_id,
-                        bind: Some(var),
-                        labels: vec![SmolStr::new("Person")],
-                        props: None,
-                        span: root.text_range(),
-                    }],
-                }],
-            },
-            span: root.text_range(),
-        });
-
-        let where_id = stmt.alloc_id(root.clone());
-        stmt.clauses.push(Clause::Where {
-            id: where_id,
-            predicate: Expr::BinOp {
-                op: crate::BinOp::Gt,
-                lhs: Box::new(Expr::Prop {
-                    target: Box::new(Expr::Var(var)),
-                    prop: SmolStr::new("age"),
-                }),
-                rhs: Box::new(Expr::Int(30)),
-            },
-            span: root.text_range(),
-        });
-
-        let return_id = stmt.alloc_id(root.clone());
-        stmt.clauses.push(Clause::Return {
-            id: return_id,
-            projections: vec![Projection {
-                expr: Expr::Var(var),
-                alias: None,
-                span: root.text_range(),
-            }],
-            distinct: false,
-            order_by: Vec::new(),
-            skip: None,
-            limit: None,
-            span: root.text_range(),
-        });
-
-        // Force-use Direction / RelLength so the imports are referenced in tests.
-        let _ = Direction::Outgoing;
-        let _ = RelLength::Single;
-        let _ = HirId::DUMMY;
-        stmt
-    }
-
-    #[derive(Default)]
-    struct ClauseCounter {
-        matches: usize,
-        wheres: usize,
-        returns: usize,
-        other: usize,
-    }
-
-    impl Visitor for ClauseCounter {
-        fn visit_clause(&mut self, c: &Clause) {
-            match c {
-                Clause::Match { .. } => self.matches += 1,
-                Clause::Where { .. } => self.wheres += 1,
-                Clause::Return { .. } => self.returns += 1,
-                _ => self.other += 1,
-            }
-            walk_clause(self, c);
-        }
-    }
-
-    #[test]
-    fn visitor_counts_clause_variants() {
-        let stmt = fixture_stmt();
-        let mut c = ClauseCounter::default();
-        c.visit_statement(&stmt);
-        assert_eq!(c.matches, 1);
-        assert_eq!(c.wheres, 1);
-        assert_eq!(c.returns, 1);
-        assert_eq!(c.other, 0);
-    }
-
-    #[derive(Default)]
-    struct VarCollector {
-        vars: Vec<VarId>,
-    }
-
-    impl Visitor for VarCollector {
-        fn visit_expr(&mut self, e: &Expr) {
-            if let Expr::Var(v) = e {
-                self.vars.push(*v);
-            }
-            walk_expr(self, e);
-        }
-    }
-
-    #[test]
-    fn visitor_descends_into_nested_expressions() {
-        // Expr::BinOp { lhs: Prop { Var(a) }, rhs: Int(30) } in WHERE,
-        // plus Var(a) in RETURN. Three Var refs total via Prop/BinOp + projection.
-        let stmt = fixture_stmt();
-        let mut c = VarCollector::default();
-        c.visit_statement(&stmt);
-        assert_eq!(c.vars.len(), 2, "expected 2 Var refs, got {:?}", c.vars);
-        assert!(c.vars.iter().all(|v| *v == VarId(0)));
-    }
-
-    #[test]
-    fn default_visit_methods_recurse() {
-        // A Visitor that overrides nothing should still recurse (and do
-        // nothing), proving the default-method delegation chain is intact.
-        struct Noop;
-        impl Visitor for Noop {}
-
-        let stmt = fixture_stmt();
-        let mut n = Noop;
-        n.visit_statement(&stmt);
+        let mut out = Vec::new();
+        walk(self, &mut out);
+        out
     }
 }

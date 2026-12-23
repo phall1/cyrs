@@ -1,365 +1,250 @@
-//! Shared completion engine. Spec §14.2 (LSP) / §15.2 (agent).
-//!
-//! Four completion contexts keyed off a cheap "what is the non-
-//! whitespace character immediately before the cursor?" classifier:
-//!
-//! * `:` — label / rel-type completion from the loaded
-//!   [`cyrs_schema::SchemaProvider`].  When no schema is loaded, the
-//!   engine returns an empty list (no guessing).
-//! * `.` — property-key completion (cy-2pk).  Walks back to find the
-//!   preceding identifier, resolves it against the HIR scope at the
-//!   cursor, and — if the resolved binding has a known label — returns
-//!   the schema's `PropertyDecl`s for that label as [`CompletionItem`]s.
-//!   Missing schema, unbound identifier, or unknown label all return
-//!   an empty list.
-//! * `$` — parameter completion.  Scans the source for `$name` patterns
-//!   already in use and returns them, plus a generic `param` placeholder
-//!   when the source contains none.
-//! * default — the curated keyword set.
-//!
-//! The public surface is deliberately *neutral*: no `lsp_types`.  The
-//! LSP adapter maps [`CompletionItem`] → `lsp_types::CompletionItem`;
-//! the agent adapter maps it → `serde_json::Value`.
+//! What could be typed at the cursor.
 
-use cyrs_db::{Database, FileId};
-use cyrs_hir::{Clause, PatternElement, Statement, VarId};
-use cyrs_schema::{PropertyDecl, PropertyType};
-use cyrs_syntax::TextSize;
-use smol_str::SmolStr;
+use std::collections::{BTreeMap, HashSet};
 
-/// Curated keyword set surfaced by the default completion context.
-/// Ordered by frequency of use in real queries — adapters display in
-/// this order when no other ranking signal is provided.
-const KEYWORD_COMPLETIONS: &[&str] = &[
-    "MATCH", "OPTIONAL", "WHERE", "WITH", "RETURN", "CREATE", "MERGE", "UNWIND", "CALL", "YIELD",
-    "SET", "REMOVE", "DELETE", "DETACH", "AND", "OR", "NOT", "IN", "IS", "NULL", "TRUE", "FALSE",
-    "AS", "ORDER", "BY", "ASC", "DESC", "LIMIT", "SKIP", "DISTINCT", "UNION", "ALL",
-];
+use cyrs_db::{DatabaseSnapshot, FileId};
+use cyrs_hir::{Binding, is_name};
+use cyrs_schema::PropertyDecl;
+use cyrs_schema::builtins::{BUILTINS, builtin};
+use cyrs_sema::Type;
+use cyrs_syntax::{KEYWORDS, KeywordClass, SyntaxKind as K, SyntaxToken, TextRange, TextSize};
+use smol_str::{SmolStr, ToSmolStr};
 
-/// Neutral completion item kind.  Adapters translate to their wire
-/// format (LSP `CompletionItemKind` / agent JSON string).
-///
-/// Marked `#[non_exhaustive]` (cy-2i9.1) so new completion kinds can
-/// land without forcing a SemVer-major release.
+use crate::call::Signature;
+use crate::symbol::{SymbolInfo, SymbolKind, symbols};
+use crate::{previous, tokens_at};
+
+/// What a completion inserts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CompletionItemKind {
-    /// Cypher clause keyword (`MATCH`, `RETURN`, …).
+    /// A keyword.
     Keyword,
-    /// Graph-node label (`Person`, `Movie`, …).
+    /// A node label.
     Label,
-    /// Graph relationship type (`KNOWS`, `ACTED_IN`, …).
+    /// A relationship type.
     RelationshipType,
-    /// Query parameter (`$param`).
+    /// A query parameter.
     Parameter,
-    /// Property key on a node / relationship (`name`, `age`, …).
+    /// A property.
     Property,
+    /// A variable.
+    Variable,
+    /// A function.
+    Function,
 }
 
-/// Neutral completion item.  Adapters translate `(label, kind, detail)`
-/// to `lsp_types::CompletionItem` / `serde_json::Value` as appropriate.
-///
-/// Marked `#[non_exhaustive]` (cy-2i9.1) so new metadata fields (e.g. a
-/// `documentation` body) can land without forcing a SemVer-major
-/// release.  External crates access fields by name; construction is
-/// internal to `cyrs-lang-services`.
-#[derive(Debug, Clone)]
+impl CompletionItemKind {
+    /// The name the agent protocol and the language bindings use.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompletionItemKind::Keyword => "keyword",
+            CompletionItemKind::Label => "label",
+            CompletionItemKind::RelationshipType => "relationship_type",
+            CompletionItemKind::Parameter => "parameter",
+            CompletionItemKind::Property => "property",
+            CompletionItemKind::Variable => "variable",
+            CompletionItemKind::Function => "function",
+        }
+    }
+}
+
+/// One completion.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CompletionItem {
-    /// Human-visible label shown in the completion list.
+    /// What to insert.
     pub label: SmolStr,
-    /// Item category driving icon / sort order.
+    /// What it is.
     pub kind: CompletionItemKind,
-    /// Optional right-aligned detail string (LSP `detail` field /
-    /// agent `detail` JSON key).  Adapters can still show this or
-    /// ignore it.
+    /// Its type or signature.
     pub detail: Option<SmolStr>,
 }
 
-/// Compute the completion items for `(db, file_id, offset)`.
-///
-/// Always returns `Vec` (possibly empty); callers should never treat
-/// "no completions" as an error — LSP clients that see `None`/error
-/// stop asking.
-#[must_use]
-pub fn complete(db: &Database, file_id: FileId, offset: TextSize) -> Vec<CompletionItem> {
-    let Ok(source) = db.source_of(file_id) else {
-        return Vec::new();
-    };
-
-    match trigger_char_before(&source, offset) {
-        Some(':') => label_completions(db),
-        Some('.') => property_completions(db, &source, offset),
-        Some('$') => parameter_completions(&source),
-        _ => keyword_completions(),
-    }
-}
-
-/// The non-whitespace character immediately preceding the cursor, if
-/// any.  Cheap heuristic the trigger logic keys off.
-fn trigger_char_before(source: &str, offset: TextSize) -> Option<char> {
-    let upto: usize = u32::from(offset) as usize;
-    let prefix = source.get(..upto)?;
-    prefix.chars().rev().find(|c| !c.is_whitespace())
-}
-
-fn label_completions(db: &Database) -> Vec<CompletionItem> {
-    let Some(schema) = db.schema() else {
-        // No schema loaded — surface nothing rather than guess.
-        return Vec::new();
-    };
-    let mut items: Vec<CompletionItem> = schema
-        .labels()
-        .into_iter()
-        .map(|name| CompletionItem {
-            label: name,
-            kind: CompletionItemKind::Label,
-            detail: Some(SmolStr::new_static("label")),
-        })
-        .collect();
-    items.extend(
-        schema
-            .relationship_types()
-            .into_iter()
-            .map(|name| CompletionItem {
-                label: name,
-                kind: CompletionItemKind::RelationshipType,
-                detail: Some(SmolStr::new_static("relationship type")),
-            }),
-    );
-    // Stable sort so the wire output is deterministic.
-    items.sort_by(|a, b| a.label.cmp(&b.label));
-    items
-}
-
-/// Property-key completion after `.` (spec §14.2, bead cy-2pk).
-///
-/// Steps:
-///
-/// 1. Walk back from the cursor to the `.` token, then past it to find
-///    the identifier whose properties we want to complete.
-/// 2. Lower the current source to HIR + run the resolver so we have a
-///    `ScopeGraph` and a `Statement` with pattern labels recorded.
-/// 3. Map the cursor offset to a `ScopeId` via
-///    `ScopeGraph::scope_at_offset`.
-/// 4. Resolve the identifier name in that scope to a `VarId`.
-/// 5. Look up the binding's label in the statement's pattern elements.
-/// 6. Ask the `SchemaProvider` for that label's `PropertyDecl`s and
-///    convert each to a [`CompletionItem`].
-///
-/// Any "I don't know" along the chain (no schema, unbound name,
-/// unknown label) returns an empty list rather than a guess — mirrors
-/// the label-completion contract.
-fn property_completions(db: &Database, source: &str, offset: TextSize) -> Vec<CompletionItem> {
-    let Some(schema) = db.schema() else {
-        return Vec::new();
-    };
-    let Some(ident) = preceding_identifier(source, offset) else {
-        return Vec::new();
-    };
-
-    // Lower + resolve the current buffer. Completion is per-keystroke
-    // but parse is Salsa-cached at the CST layer; lowering a single
-    // statement is cheap and mirrors the hover engine's strategy —
-    // spec §14.4 p95 ≤ 25ms has comfortable headroom. Lower best-effort
-    // from the parsed tree (cy-cfi): a half-typed buffer rarely parses
-    // cleanly, so `lower_parse` is required over `lower_statement`.
-    let stmt = cyrs_hir::lower::lower_parse(&cyrs_syntax::parse(source))
-        .expect("lower_parse is infallible");
-    let mut sink = cyrs_diag::DiagnosticsSink::new();
-    let resolved = cyrs_sema::resolve::resolve(&stmt, false, &mut sink);
-
-    // Which scope does the cursor sit in? If no scope covers the
-    // offset, fall back to the deepest scope we do have — the user
-    // might be typing past the end of a valid prefix (e.g. "MATCH
-    // (n:Person) WHERE n.<cursor>" where the recovering parser closed
-    // the statement early).
-    let scope = resolved.scope_graph.scope_at_offset(offset).or_else(|| {
-        (0..u32::try_from(resolved.scope_graph.len()).unwrap_or(0))
-            .next_back()
-            .map(cyrs_hir::ScopeId)
-    });
-    let Some(scope) = scope else {
-        return Vec::new();
-    };
-
-    // Resolve the identifier to a VarId in that scope.
-    let Some(var_id) = resolved.scope_graph.resolve_at(scope, &ident) else {
-        return Vec::new();
-    };
-
-    // Find the label declared at the binding site. v1 only models
-    // labels on node patterns — relationship types could be added
-    // here in a follow-up via `PatternElement::Rel.types`.
-    let Some(label) = node_label_for(&stmt, var_id) else {
-        return Vec::new();
-    };
-
-    // Consult the schema.
-    let Some(props) = schema.node_properties(&label) else {
-        return Vec::new();
-    };
-
-    let mut items: Vec<CompletionItem> =
-        props.into_iter().map(property_decl_to_completion).collect();
-    items.sort_by(|a, b| a.label.cmp(&b.label));
-    items
-}
-
-/// Starting at `offset`, step backwards over a `.` (optionally with
-/// whitespace on either side) and harvest the trailing identifier text.
-/// Returns `None` when the preceding character is not a `.` or when no
-/// identifier precedes it (e.g. `.` after a literal).
-fn preceding_identifier(source: &str, offset: TextSize) -> Option<String> {
-    let upto: usize = u32::from(offset) as usize;
-    let prefix = source.get(..upto)?;
-    // Walk back skipping whitespace between cursor and `.`.
-    let bytes = prefix.as_bytes();
-    let mut i = bytes.len();
-    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
-        i -= 1;
-    }
-    if i == 0 || bytes[i - 1] != b'.' {
-        return None;
-    }
-    i -= 1;
-    // Skip whitespace between `.` and the identifier.
-    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
-        i -= 1;
-    }
-    // Collect the identifier: [A-Za-z_][A-Za-z0-9_]*.
-    let end = i;
-    while i > 0 {
-        let b = bytes[i - 1];
-        if b.is_ascii_alphanumeric() || b == b'_' {
-            i -= 1;
-        } else {
-            break;
-        }
-    }
-    if i == end {
-        return None;
-    }
-    // The first char must be a letter or underscore, not a digit.
-    if !matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'_') {
-        return None;
-    }
-    std::str::from_utf8(&bytes[i..end]).ok().map(String::from)
-}
-
-/// Walk the statement's pattern elements and return the first label
-/// attached to a node binding of `var_id`. Returns `None` if the
-/// variable is bound only as a relationship / path / value variable,
-/// or if its node pattern is unlabelled.
-fn node_label_for(stmt: &Statement, var_id: VarId) -> Option<SmolStr> {
-    let union_clauses = stmt.unions.iter().flat_map(|arm| &arm.clauses);
-    for clause in stmt.clauses.iter().chain(union_clauses) {
-        let (Clause::Match { pattern, .. }
-        | Clause::Create { pattern, .. }
-        | Clause::Merge { pattern, .. }) = clause
-        else {
-            continue;
-        };
-        for part in &pattern.parts {
-            for elem in &part.elements {
-                if let PatternElement::Node { bind, labels, .. } = elem
-                    && *bind == Some(var_id)
-                    && let Some(first) = labels.first()
-                {
-                    return Some(first.clone());
-                }
-            }
-        }
-    }
-    None
-}
-
-fn property_decl_to_completion(decl: PropertyDecl) -> CompletionItem {
-    // `PropertyDecl` is `#[non_exhaustive]` (cy-2i9.1); destructure with
-    // `..` so future fields don't break this site.
-    let PropertyDecl {
-        name, ty, required, ..
-    } = decl;
-    let type_label = property_type_label(&ty);
-    let detail = if required {
-        format!("{type_label} (required)")
-    } else {
-        type_label.clone()
-    };
+fn item(label: impl Into<SmolStr>, kind: CompletionItemKind) -> CompletionItem {
     CompletionItem {
-        label: name,
-        kind: CompletionItemKind::Property,
-        detail: Some(SmolStr::new(&detail)),
+        label: label.into(),
+        kind,
+        detail: None,
     }
 }
 
-fn property_type_label(ty: &PropertyType) -> String {
-    match ty {
-        PropertyType::String => "String".into(),
-        PropertyType::Int => "Int".into(),
-        PropertyType::Float => "Float".into(),
-        PropertyType::Bool => "Bool".into(),
-        PropertyType::Date => "Date".into(),
-        PropertyType::Datetime => "Datetime".into(),
-        PropertyType::List(inner) => format!("List<{}>", property_type_label(inner)),
-        PropertyType::Enum(name, _) => format!("Enum({name})"),
-        PropertyType::Opaque(name) => format!("Opaque({name})"),
-        PropertyType::Any => "Any".into(),
-    }
-}
-
-fn parameter_completions(source: &str) -> Vec<CompletionItem> {
-    use std::collections::BTreeSet;
-
-    // Scan for `$ident` patterns already in the buffer so callers
-    // discover parameters previously typed.
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    let bytes = source.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let mut j = i + 1;
-            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-                j += 1;
-            }
-            if j > i + 1
-                && let Ok(s) = std::str::from_utf8(&bytes[i + 1..j])
-            {
-                names.insert(s.to_string());
-            }
-            i = j;
-        } else {
-            i += 1;
+/// Everything that fits at `offset`, whatever part of it is already typed:
+/// labels and types after `:`, properties after `.`, parameters after `$`,
+/// else variables, functions and keywords.
+#[must_use]
+pub fn complete(db: &DatabaseSnapshot, file: FileId, offset: TextSize) -> Vec<CompletionItem> {
+    let Ok(parse) = db.parse_cst(file) else {
+        return Vec::new();
+    };
+    // The word being typed says nothing about what fits here.
+    let before = tokens_at(&parse.syntax(), offset).find(|t| t.text_range().start() < offset);
+    let before = match before {
+        Some(token) if is_name(token.kind()) || token.kind().is_trivia() => previous(&token),
+        other => other,
+    };
+    match before {
+        Some(token) if token.text().starts_with('$') => known(db, file, offset, |kind| {
+            (kind == SymbolKind::Parameter).then_some(CompletionItemKind::Parameter)
+        }),
+        Some(token) if token.kind() == K::DOT => {
+            let property = |p: PropertyDecl| CompletionItem {
+                detail: Some(if p.required {
+                    format!("{} (required)", p.ty).into()
+                } else {
+                    p.ty.to_smolstr()
+                }),
+                ..item(p.name, CompletionItemKind::Property)
+            };
+            properties_of(db, file, &token)
+                .into_iter()
+                .map(property)
+                .collect()
         }
+        Some(token) => match label_context(&token) {
+            Some((nodes, edges)) => known(db, file, offset, |kind| match kind {
+                SymbolKind::Label if nodes => Some(CompletionItemKind::Label),
+                SymbolKind::RelationshipType if edges => Some(CompletionItemKind::RelationshipType),
+                _ => None,
+            }),
+            None => expressions(db, file, offset),
+        },
+        None => expressions(db, file, offset),
     }
+}
 
-    if names.is_empty() {
-        // Always surface a generic placeholder so the caller sees that
-        // `$` is a parameter trigger even on a fresh file.
-        return vec![CompletionItem {
-            label: SmolStr::new_static("param"),
-            kind: CompletionItemKind::Parameter,
-            detail: Some(SmolStr::new_static("placeholder")),
-        }];
+/// Whether a label (`.0`) or relationship type (`.1`) can follow `token`.
+fn label_context(token: &SyntaxToken) -> Option<(bool, bool)> {
+    let mut tokens = std::iter::successors(Some(token.clone()), previous);
+    // Back over the operators of a label expression to what starts it.
+    let start = tokens.find(|t| {
+        !matches!(t.kind(), K::PIPE | K::AMP | K::BANG | K::L_PAREN) && !is_plain_name(t)
+    })?;
+    if start.kind() != K::COLON {
+        return None;
     }
+    let mut depth = 0;
+    let open = tokens.find(|t| {
+        match t.kind() {
+            K::R_PAREN | K::R_BRACK | K::R_BRACE => depth += 1,
+            K::L_PAREN | K::L_BRACK | K::L_BRACE if depth == 0 => return true,
+            K::L_PAREN | K::L_BRACK | K::L_BRACE => depth -= 1,
+            _ => {}
+        }
+        false
+    });
+    let Some(open) = open else {
+        return Some((true, true));
+    };
+    let after_dash = previous(&open).is_some_and(|t| matches!(t.kind(), K::MINUS | K::TILDE));
+    match open.kind() {
+        K::L_BRACE => None,
+        K::L_BRACK if after_dash => Some((false, true)),
+        K::L_PAREN => Some((true, false)),
+        _ => Some((true, true)),
+    }
+}
 
-    names
-        .into_iter()
-        .map(|name| CompletionItem {
-            label: SmolStr::new(&name),
-            kind: CompletionItemKind::Parameter,
-            detail: None,
-        })
+fn is_plain_name(token: &SyntaxToken) -> bool {
+    matches!(token.kind(), K::IDENT | K::QUOTED_IDENT)
+}
+
+/// The known symbols that fit, except one that only exists because half of it
+/// is at the cursor or because the parser took the next word for it.
+fn known(
+    db: &DatabaseSnapshot,
+    file: FileId,
+    offset: TextSize,
+    fits: impl Fn(SymbolKind) -> Option<CompletionItemKind>,
+) -> Vec<CompletionItem> {
+    let (Ok(source), Ok(path), schema) = (db.source_of(file), db.path_of(file), db.schema()) else {
+        return Vec::new();
+    };
+    let rest = source.get(usize::from(offset)..).unwrap_or_default();
+    let gap = rest.len() - rest.trim_start().len();
+    let here = TextRange::at(offset, TextSize::try_from(gap).unwrap_or_default());
+    let artefact = |symbol: &SymbolInfo| {
+        let [only] = &symbol.references[..] else {
+            return false;
+        };
+        let declared = schema.as_ref().is_some_and(|schema| match symbol.kind {
+            SymbolKind::Label => schema.has_label(&symbol.name),
+            SymbolKind::RelationshipType => schema.has_relationship_type(&symbol.name),
+            _ => false,
+        });
+        !declared && only.path == path && only.range.intersect(here).is_some()
+    };
+    let mut symbols = symbols(db, None);
+    symbols.retain(|symbol| !artefact(symbol));
+    let items = symbols.into_iter();
+    items
+        .filter_map(|s| Some(item(s.name, fits(s.kind)?)))
         .collect()
 }
 
-fn keyword_completions() -> Vec<CompletionItem> {
-    KEYWORD_COMPLETIONS
-        .iter()
-        .map(|kw| CompletionItem {
-            label: SmolStr::new_static(kw),
-            kind: CompletionItemKind::Keyword,
-            detail: None,
-        })
+/// The properties the schema declares for what is before a `.`.
+pub(crate) fn properties_of(
+    db: &DatabaseSnapshot,
+    file: FileId,
+    dot: &SyntaxToken,
+) -> Vec<PropertyDecl> {
+    let base = previous(dot).filter(|t| is_name(t.kind()));
+    let ty = base.and_then(|base| {
+        let (program, analysis) = (db.program(file).ok()?, db.analysis(file).ok()?);
+        let range = base.text_range();
+        let found = program.ref_at(range.start()).filter(|r| r.span == range)?;
+        analysis.types.get(found.var.0 as usize).cloned()
+    });
+    let Some(schema) = db.schema() else {
+        return Vec::new();
+    };
+    let declared: Vec<_> = match ty {
+        Some(Type::Node(Some(names))) => names
+            .iter()
+            .filter_map(|name| schema.node_properties(name))
+            .collect(),
+        Some(Type::Relationship(Some(names))) => names
+            .iter()
+            .filter_map(|name| schema.relationship_properties(name))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let by_name = declared.into_iter().flatten().map(|p| (p.name.clone(), p));
+    by_name.collect::<BTreeMap<_, _>>().into_values().collect()
+}
+
+fn expressions(db: &DatabaseSnapshot, file: FileId, offset: TextSize) -> Vec<CompletionItem> {
+    let (Ok(program), Ok(analysis)) = (db.program(file), db.analysis(file)) else {
+        return Vec::new();
+    };
+    // Innermost first; a name hides those further out.
+    let mut variables: Vec<CompletionItem> = Vec::new();
+    let mut names = HashSet::new();
+    for Binding { name, var, .. } in program.visible_at(offset) {
+        if !name.is_empty() && names.insert(name) {
+            let ty = analysis
+                .types
+                .get(var.0 as usize)
+                .filter(|ty| **ty != Type::Any);
+            variables.push(CompletionItem {
+                detail: ty.map(ToSmolStr::to_smolstr),
+                ..item(name.clone(), CompletionItemKind::Variable)
+            });
+        }
+    }
+    let functions = BUILTINS.iter().map(|f| CompletionItem {
+        detail: Some(Signature::of_builtin(f).to_smolstr()),
+        ..item(f.name, CompletionItemKind::Function)
+    });
+    let keywords = KEYWORDS.iter().filter(|(word, _, class)| {
+        let useful = *class != KeywordClass::Soft || matches!(*word, "MERGE" | "UNWIND");
+        useful && builtin(word).is_none()
+    });
+    let keywords = keywords.map(|(word, ..)| item(*word, CompletionItemKind::Keyword));
+    variables
+        .into_iter()
+        .chain(functions)
+        .chain(keywords)
         .collect()
 }

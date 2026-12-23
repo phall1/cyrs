@@ -103,7 +103,11 @@ pub(crate) fn graph_pattern(p: &mut Parser<'_>) {
     }
     pattern::pattern(p, PatternContext::Match);
     // In `FROM g MATCH (a), h MATCH (b)` the comma starts the next source.
-    while p.at(COMMA) && (!p.in_from || pattern::nth_pattern_start(p, 1)) {
+    let source_follows = |p: &Parser<'_>| {
+        let end = p.after_group(1).unwrap_or(1);
+        !pattern::nth_pattern_start(p, 1) || (p.nth(1) == L_PAREN && p.nth(end) == MATCH_KW)
+    };
+    while p.at(COMMA) && !(p.context.in_from && source_follows(p)) {
         p.bump(COMMA);
         pattern::pattern(p, PatternContext::Match);
     }
@@ -138,7 +142,7 @@ fn match_mode(p: &mut Parser<'_>) {
     };
     if plural || singular {
         p.bump_keyword();
-        if singular {
+        if singular && p.nth(1) != EQ {
             p.eat(BINDINGS_KW);
         }
     } else {
@@ -164,6 +168,9 @@ fn optional_clause(p: &mut Parser<'_>) {
         CALL_KW => call(p, OPTIONAL_CALL_CLAUSE),
         open @ (L_BRACE | L_PAREN) => {
             p.bump(open);
+            if !matches!(p.current(), MATCH_KW | OPTIONAL_KW) {
+                p.error(sc::EXPECTED_CLAUSE, "expected MATCH in the OPTIONAL block");
+            }
             match_block(p);
             let close = if open == L_BRACE { R_BRACE } else { R_PAREN };
             p.expect(
@@ -336,18 +343,33 @@ pub(crate) fn yield_clause(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump(YIELD_KW);
     if !p.eat(STAR) {
-        p.comma_list(|p| {
-            let item = p.start();
-            if p.at_identifier() {
-                p.bump_any();
-                alias(p);
-            } else {
-                p.error(sc::EXPECTED_YIELD_ITEM, "expected identifier in YIELD item");
-            }
-            item.complete(p, YIELD_ITEM);
-        });
+        yield_item(p);
+        // In `FROM g MATCH … YIELD a, h MATCH …` the comma starts a source.
+        let source_follows = |p: &Parser<'_>| {
+            let named = p.nth_free_name(1) || p.nth_double_quoted(1);
+            let more = matches!(
+                p.nth(2),
+                MATCH_KW | OPTIONAL_KW | DOT | SLASH | L_PAREN | L_BRACE | L_BRACK
+            );
+            !named || more || (p.nth(1) == VARIABLE_KW && p.nth_name(2))
+        };
+        while p.at(COMMA) && !(p.context.in_from && source_follows(p)) {
+            p.bump(COMMA);
+            yield_item(p);
+        }
     }
     m.complete(p, YIELD_SUBCLAUSE);
+}
+
+fn yield_item(p: &mut Parser<'_>) {
+    let m = p.start();
+    if p.at_identifier() {
+        p.bump_any();
+        alias(p);
+    } else {
+        p.error(sc::EXPECTED_YIELD_ITEM, "expected identifier in YIELD item");
+    }
+    m.complete(p, YIELD_ITEM);
 }
 
 fn alias(p: &mut Parser<'_>) {
@@ -603,9 +625,9 @@ fn select_clause(p: &mut Parser<'_>) {
 fn select_source(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump(FROM_KW);
-    p.in_from = true;
+    p.context.in_from = true;
     p.comma_list(|p| {
-        if !p.at(L_BRACE) {
+        if !p.at(L_BRACE) || p.nth(1) == R_BRACE {
             catalog::object_ref(p);
         }
         match p.current() {
@@ -617,7 +639,7 @@ fn select_source(p: &mut Parser<'_>) {
             ),
         }
     });
-    p.in_from = false;
+    p.context.in_from = false;
     m.complete(p, SELECT_SOURCE);
 }
 

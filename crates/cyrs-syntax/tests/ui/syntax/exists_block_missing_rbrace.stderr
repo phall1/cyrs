@@ -1,3 +1,0 @@
-error[E0107]: expected '}' to close EXISTS { ... }
- --> exists_block_missing_rbrace.cypher:229
-

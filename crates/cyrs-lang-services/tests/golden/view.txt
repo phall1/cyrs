@@ -1,0 +1,110 @@
+// highlight
+/* a */ MATCH (n:Person)-[e:KNOWS]->({name: 'x'}) WHERE n.age > 1.5 // b
+RETURN count(n) AS value, n {.name, age: 1}, $p, abs(1), date()
+----
+Comment `/* a */`
+Keyword `MATCH`
+Operator `(`
+Variable `n`
+Operator `:`
+Label `Person`
+Operator `)`
+Operator `-`
+Operator `[`
+Variable `e`
+Operator `:`
+RelationshipType `KNOWS`
+Operator `]`
+Operator `->`
+Operator `(`
+Operator `{`
+Property `name`
+Operator `:`
+String `'x'`
+Operator `}`
+Operator `)`
+Keyword `WHERE`
+Variable `n`
+Operator `.`
+Property `age`
+Operator `>`
+Number `1.5`
+Comment `// b`
+Keyword `RETURN`
+Function `count`
+Operator `(`
+Variable `n`
+Operator `)`
+Keyword `AS`
+Variable `value`
+Operator `,`
+Variable `n`
+Operator `{`
+Operator `.`
+Property `name`
+Operator `,`
+Property `age`
+Operator `:`
+Number `1`
+Operator `}`
+Operator `,`
+Parameter `$p`
+Operator `,`
+Function `abs`
+Operator `(`
+Number `1`
+Operator `)`
+Operator `,`
+Function `date`
+Operator `(`
+Operator `)`
+====
+// highlight
+MATCH (n
+----
+Keyword `MATCH`
+Operator `(`
+Variable `n`
+====
+// hints
+MATCH (n)-[e]->(m) WITH n.x AS x, 1 + 2 AS y, count(*) AS c, [1] AS l FOR i IN l RETURN x, y, 'a', i AS z
+----
+44 Int
+59 Int
+69 List<Int>
+75 Int
+105 Int
+====
+// folds
+MATCH (n)
+WHERE n.x = {
+  a: 1
+}
+/* a
+b */
+RETURN n
+----
+0..51 false
+0..32 false
+10..32 false
+16..32 false
+22..32 false
+33..42 true
+====
+// folds
+MATCH (n) RETURN n
+----
+====
+// lints
+MATCH (n), (m) RETURN n
+----
+W6011
+====
+// lints
+MATCH (n) WHERE n.age > 1 RETURN n
+----
+====
+// fix
+MATCH (n) RETURN n
+----
+MATCH (n) RETURN n

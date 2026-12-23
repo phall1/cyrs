@@ -1,3 +1,0 @@
-error[E0101]: expected label expression after '!'
- --> label_expr_bang_missing_primary.cypher:273
-

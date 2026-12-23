@@ -12,7 +12,6 @@
 Feature: SetQuantifier1 - DISTINCT and ALL on result projection
 
   # ISO/IEC 39075:2024 §16.4 — `RETURN DISTINCT` projection.
-  @covers:setQuantifier,returnStatement,returnStatementBody,returnItem,returnItemList,returnItemAlias,simpleMatchStatement,matchStatement
   Scenario: [1] RETURN DISTINCT
     Given an empty graph
     When executing query:
@@ -23,7 +22,6 @@ Feature: SetQuantifier1 - DISTINCT and ALL on result projection
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.13 — `RETURN ALL` explicit multiset (default).
-  @covers:setQuantifier,returnStatement,returnStatementBody,returnItem,simpleMatchStatement,matchStatement
   Scenario: [2] RETURN ALL explicit multiset
     Given an empty graph
     When executing query:
@@ -35,7 +33,6 @@ Feature: SetQuantifier1 - DISTINCT and ALL on result projection
 
   # ISO/IEC 39075:2024 §16.4 — DISTINCT projection composed with
   # ORDER BY / LIMIT, exercising the full result-statement shape.
-  @covers:setQuantifier,orderByClause,sortSpecification,limitClause,orderByAndPageStatement,primitiveResultStatement,returnStatement,returnStatementBody,returnItem,simpleMatchStatement,matchStatement
   Scenario: [3] RETURN DISTINCT with ORDER BY and LIMIT
     Given an empty graph
     When executing query:

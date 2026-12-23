@@ -1,0 +1,107 @@
+// schema
+MATCH (n:Person {name: 'a'})-[r:ACTED_IN]->(m:Movie) RETURN n.name, r.role, m.title
+----
+====
+// schema
+MATCH (n:Ghost) RETURN n
+----
+[E3001] `(n:Ghost)`: unknown label `:Ghost`
+====
+// schema
+MATCH (n:Person|Ghost) RETURN n.name
+----
+[E3001] `(n:Person|Ghost)`: unknown label `:Ghost`
+====
+// schema
+MATCH ()-[r:HAUNTS]->() RETURN r
+----
+[E3002] `-[r:HAUNTS]->`: unknown relationship type `:HAUNTS`
+====
+// schema
+MATCH (n:Person) RETURN n.ghost
+----
+[E3003] `n.ghost`: property `ghost` is not declared on label(s) :Person
+====
+// schema
+MATCH (n:Person {ghost: 1}) SET n.boo = 1 RETURN n
+----
+[E3003] `(n:Person {ghost: 1})`: property `ghost` is not declared on label(s) :Person
+[E3003] `n.boo = 1`: property `boo` is not declared on label(s) :Person
+====
+// schema
+MATCH (n) WHERE n:Person RETURN n.ghost, n.name
+----
+====
+// schema
+CREATE (:Person {name: 1})
+----
+[E3004] `(:Person {name: 1})`: property `name` expects type `String` but got `Int`
+====
+// schema
+MATCH (n:Person) SET n.age = 'old', n.age = 1.5, n.age = null
+----
+[E3004] `n.age = 'old'`: property `age` expects type `Int` but got `String`
+[E3004] `n.age = 1.5`: property `age` expects type `Int` but got `Float`
+====
+// schema
+MATCH (n:Person) RETURN n.name - 1
+----
+[E2009] `n.name`: arithmetic operand must be numeric but found `String`
+====
+// schema
+RETURN toUper('a')
+----
+[E3006] `toUper('a')`: unknown function `toUper`
+====
+// schema
+RETURN toUpper('a', 'b'), substring('a')
+----
+[E3007] `toUpper('a', 'b')`: function `toUpper` expects exactly 1 argument(s) but got 2
+[E3007] `substring('a')`: function `substring` expects 2 to 3 argument(s) but got 1
+====
+// schema
+RETURN toUpper(1)
+----
+[E5012] `1`: builtin `toUpper` argument has type `Int` but expected `String`
+====
+// schema
+CALL db.ghosts() YIELD x RETURN x
+----
+[E3008] `CALL db.ghosts() YIELD x`: unknown procedure `db.ghosts`
+====
+// schema
+CALL db.people('a') YIELD name RETURN name
+----
+[E5012] `'a'`: procedure `db.people` argument has type `String` but expected `Int`
+====
+// schema
+CALL db.people(1, 2) YIELD name RETURN name
+----
+[E3007] `CALL db.people(1, 2) YIELD name`: procedure `db.people` expects exactly 1 argument(s) but got 2
+====
+// schema
+CALL db.people(1) YIELD ghost RETURN ghost
+----
+[E3013] `ghost`: procedure `db.people` does not return a column `ghost`
+====
+// schema
+MATCH (m:Movie)-[:ACTED_IN]->(p:Person) RETURN m
+----
+[E3012] `-[:ACTED_IN]->`: relationship type `:ACTED_IN` does not connect `:Movie` to `:Person`
+====
+// schema
+MATCH (m:Movie)<-[:ACTED_IN]-(p:Person) RETURN m
+----
+====
+// schema
+CREATE (:Person:Movie)
+----
+[E4023] `(:Person:Movie)`: labels :Person:Movie cannot be combined on a single node
+====
+// schema
+MERGE (n:Person {age: 1})
+----
+[E3009] `(n:Person {age: 1})`: MERGE key {age} on label(s) :Person is not backed by a declared uniqueness constraint
+====
+RETURN toUper('a')
+----

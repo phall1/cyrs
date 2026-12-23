@@ -1,0 +1,265 @@
+AT / TABLE t = g FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    AT_SCHEMA_CLAUSE
+      AT_KW
+      CATALOG_REF
+        PATH_IDENT /
+    BINDING_DEF
+      TABLE_KW
+      NAME t
+      =
+      CATALOG_REF g
+    FINISH_CLAUSE FINISH_KW
+====
+AT /s/graph GRAPH graph GRAPH { (a) } = g FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    AT_SCHEMA_CLAUSE
+      AT_KW
+      CATALOG_REF
+        PATH_IDENT / s / graph
+    BINDING_DEF
+      GRAPH_KW
+      NAME graph
+      GRAPH_TYPE
+        GRAPH_KW
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT ( a )
+          }
+      =
+      CATALOG_REF g
+    FINISH_CLAUSE FINISH_KW
+====
+CREATE GRAPH ./g t
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF
+          .
+          PATH_IDENT / g
+      GRAPH_TYPE_REF
+        CATALOG_REF t
+====
+CREATE GRAPH g ./t
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        CATALOG_REF
+          .
+          PATH_IDENT / t
+====
+CREATE GRAPH type ANY
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF type
+      GRAPH_TYPE_REF ANY_KW
+====
+RETURN x IS TYPED LIST < y
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              IS_TYPED_EXPR
+                VAR_EXPR x
+                IS_KW
+                TYPED_KW
+                LIST_TYPE LIST_KW
+              <
+              VAR_EXPR y
+====
+RETURN x IS TYPED LIST < INT >
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_TYPED_EXPR
+              VAR_EXPR x
+              IS_KW
+              TYPED_KW
+              LIST_TYPE
+                LIST_KW
+                <
+                TYPE_NAME INT
+                >
+====
+RETURN BINDING TABLE $$t / f(1)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              TABLE_EXPR
+                BINDING_KW
+                TABLE_KW
+                CATALOG_REF $$t
+              /
+              FUNCTION_CALL
+                VAR_EXPR f
+                (
+                ARG_LIST
+                  LITERAL_EXPR 1
+                )
+====
+RETURN TABLE /a/b t
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TABLE_EXPR
+              TABLE_KW
+              CATALOG_REF
+                PATH_IDENT / a / b
+                t
+====
+VALUE a = b { AT / FINISH }
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      VAR_EXPR b
+    PROCEDURE_BLOCK
+      {
+      STATEMENT
+        AT_SCHEMA_CLAUSE
+          AT_KW
+          CATALOG_REF
+            PATH_IDENT /
+        FINISH_CLAUSE FINISH_KW
+      }
+====
+VALUE a = x IS :: ANY VALUE b = y FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      IS_TYPED_EXPR
+        VAR_EXPR x
+        IS_KW
+        ::
+        TYPE_NAME ANY_KW
+    BINDING_DEF
+      VALUE_KW
+      NAME b
+      =
+      VAR_EXPR y
+    FINISH_CLAUSE FINISH_KW
+====
+SELECT * FROM g MATCH (a) YIELD a, h MATCH (b)
+----
+SOURCE_FILE
+  STATEMENT
+    SELECT_CLAUSE
+      SELECT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM *
+        SELECT_SOURCE
+          FROM_KW
+          CATALOG_REF g
+          MATCH_CLAUSE
+            MATCH_KW
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME a
+                  )
+            YIELD_SUBCLAUSE
+              YIELD_KW
+              YIELD_ITEM a
+          ,
+          CATALOG_REF h
+          MATCH_CLAUSE
+            MATCH_KW
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME b
+                  )
+====
+CREATE GRAPH TYPE t { NODE TYPE LABEL LABEL a, EDGE connecting (a)-[:R]->(b), EDGE r CONNECTING (a TO b) }
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_TYPE_STMT
+      CREATE_KW
+      GRAPH_KW
+      TYPE_KW
+      GRAPH_NAME
+        CATALOG_REF t
+      GRAPH_SOURCE
+        INLINE_GRAPH_TYPE
+          {
+          NODE_TYPE
+            NODE_KW
+            TYPE_KW
+            NAME LABEL
+            TYPE_FILLER
+              LABEL_EXPR LABEL_KW a
+          ,
+          EDGE_TYPE
+            EDGE_KW
+            NAME connecting
+            GRAPH_TYPE_ELEMENT ( a )
+            -
+            [
+            TYPE_FILLER
+              LABEL_EXPR : R
+            ]
+            ->
+            GRAPH_TYPE_ELEMENT ( b )
+          ,
+          EDGE_TYPE
+            EDGE_KW
+            NAME r
+            CONNECTING_KW
+            ENDPOINT_PAIR
+              (
+              NAME a
+              TO_KW
+              NAME b
+              )
+          }

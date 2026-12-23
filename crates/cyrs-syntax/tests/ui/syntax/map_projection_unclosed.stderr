@@ -1,3 +1,0 @@
-error[E0078]: expected '}' to close map projection
- --> map_projection_unclosed.cypher:26
-

@@ -1,0 +1,130 @@
+MATCH (n) RETURN n + 1
+----
+[E2007] `n`: variable `n` has kind `Node` but is used in an arithmetic expression; only `Value` variables are valid here
+====
+MATCH ()-[r]->() RETURN r * 2
+----
+[E2007] `r`: variable `r` has kind `Relationship` but is used in an arithmetic expression; only `Value` variables are valid here
+====
+RETURN 'a' * 2
+----
+[E2009] `'a'`: arithmetic operand must be numeric but found `String`
+====
+RETURN true - 1
+----
+[E2009] `true`: arithmetic operand must be numeric but found `Bool`
+====
+RETURN 'a' + 1, [1] + 2, 1 || 2
+----
+[E2009] `'a'`: arithmetic operand must be numeric but found `String`
+[E2028] `1`: `||` expects `Path | List | String | Bytes` but found `Int`
+[E2028] `2`: `||` expects `Path | List | String | Bytes` but found `Int`
+====
+RETURN 'abc' STARTS WITH true
+----
+[E2010] `true`: string operator requires `String` operands but found `Bool`
+====
+RETURN 1 AND true, NOT 'a'
+----
+[E2011] `1`: boolean operator requires `Bool` operands but found `Int`
+[E2011] `'a'`: boolean operator requires `Bool` operands but found `String`
+====
+RETURN 1 XOR null
+----
+[E2011] `1`: boolean operator requires `Bool` operands but found `Int`
+====
+RETURN 'a' IN [1, 2], 1.0 IN [1, 2]
+----
+[E2012] `'a'`: a `String` is never in a list of `Int`
+====
+RETURN 1 IN 2
+----
+[E2013] `2`: `IN` right-hand side must be a list but found `Int`
+====
+RETURN keys(1), keys({a: 1})
+----
+[E5012] `1`: builtin `keys` argument has type `Int` but expected `Node | Relationship | Map`
+====
+MATCH (n) RETURN id(1), id(n)
+----
+[E5012] `1`: builtin `id` argument has type `Int` but expected `Node | Relationship | Path`
+====
+MATCH (n) RETURN type(n)
+----
+[E5012] `n`: builtin `type` argument has type `Node` but expected `Relationship`
+====
+MATCH (n) RETURN length(n)
+----
+[E5012] `n`: builtin `length` argument has type `Node` but expected `Path | List | String`
+====
+RETURN 1[0], {a: 1}['a'], [1]['a']
+----
+[E5010] `1`: cannot index non-list expression of type `Int`; list indexing and slicing require a list target
+[E2028] `'a'`: a list index expects `Int` but found `String`
+====
+RETURN {a: 1}[0]
+----
+[E5010] `{a: 1}`: cannot index non-list expression of type `Map`; list indexing and slicing require a list target
+====
+RETURN [x IN 1 | x]
+----
+[E5010] `1`: cannot iterate over non-list expression of type `Int`; list indexing and slicing require a list target
+====
+RETURN any(x IN 1 WHERE x), any(x IN [1] WHERE x)
+----
+[E5011] `1`: list-predicate iterable must be a list but found `Int`; ANY/ALL/NONE/SINGLE require a `LIST<T>` source
+[E2011] `x`: boolean operator requires `Bool` operands but found `Int`
+====
+LET VALUE x INT = 'a' RETURN x
+----
+[E5003] `'a'`: expected a value of type `INT` but found `String`
+====
+LET VALUE x INT = 1 RETURN x || 'a'
+----
+[E2028] `x`: `||` expects `Path | List | String | Bytes` but found `Int`
+====
+FOR x IN 1 RETURN x
+----
+[E5010] `1`: cannot iterate over non-list expression of type `Int`; list indexing and slicing require a list target
+====
+RETURN date('2020-01-01') + duration('P1D'), date('2020-01-01') + 1
+----
+[E2009] `1`: arithmetic operand must be temporal but found `Int`
+====
+MATCH (n) SET n.x = n, n.y = {a: 1}
+----
+====
+MATCH (n) DELETE n.x, n
+----
+====
+MATCH (n) DELETE 1
+----
+[E2028] `1`: DELETE expects `Node | Relationship | Path` but found `Int`
+====
+RETURN (1).a, 'a'.b
+----
+[E2028] `1`: property access expects `Node | Relationship | Map | Temporal | Duration` but found `Int`
+[E2028] `'a'`: property access expects `Node | Relationship | Map | Temporal | Duration` but found `String`
+====
+RETURN CASE WHEN 1 THEN 2 END, CASE 1 WHEN 2 THEN 'a' ELSE 3 END + 1
+----
+[E2011] `1`: boolean operator requires `Bool` operands but found `Int`
+====
+RETURN $p + 1, $p.x
+----
+====
+// hint p: String
+RETURN $p - 1, $q - 1
+----
+[E2009] `$p`: arithmetic operand must be numeric but found `String`
+====
+RETURN coalesce(null, 'a') - 1
+----
+[E2009] `coalesce(null, 'a')`: arithmetic operand must be numeric but found `String`
+====
+RETURN 1 < 'a', 1 = 'a'
+----
+====
+RETURN CAST('1' AS INT) + 1, CAST('1' AS STRING) - 1
+----
+[E2009] `CAST('1' AS STRING)`: arithmetic operand must be numeric but found `String`

@@ -12,10 +12,6 @@
 > below; **the `§N.M` numbering here is a stable contract** — pgGraph
 > docs link to it. Retitle freely, but do not renumber.
 
-This is distinct from `docs/embedder-issues/` (0001–0010), which is
-feedback from a *different* embedder migrating off a bespoke parser.
-A few asks here overlap those; cross-links are noted inline.
-
 ---
 
 ## ✅ Resolution status — all 13 items shipped
@@ -135,7 +131,6 @@ expose per-function arity / signature metadata.
   whenever the pattern's `props` is a literal `Expr::Map`. When it is
   not, `key_props` is empty and the embedder falls back to inspecting
   `props`.
-- **Related:** `docs/embedder-issues/0007` (write-side coverage).
 
 **Problem.** `WriteOp::MergeNode { labels, props: Expr, on_create,
 on_match, bind }` exposes the merge pattern's properties as a single
@@ -169,7 +164,6 @@ Vec<SmolStr>` mirror.)*
 - **Status:** ✅ **Resolved** — both methods added to the
   `SchemaProvider` trait (default-empty); `cyrs-sema`'s schema-aware
   pass now proves MERGE determinism upstream.
-- **Related:** `docs/embedder-issues/0004` (SchemaProvider adapter).
 
 **Problem.** `SchemaProvider` today has `labels`,
 `relationship_types`, `node_properties`, `relationship_properties`,
@@ -198,7 +192,6 @@ diagnose a MERGE whose key is not a registered uniqueness tuple.
   `labels_compatible(&self, labels: &[SmolStr]) -> Option<bool>`. The
   `Option` (vs the proposed bare `bool`) lets a provider answer
   "no opinion" with `None`.
-- **Related:** `docs/embedder-issues/0004`.
 
 **Problem.** `CREATE (n:A:B)` requires knowing whether labels `A` and
 `B` can co-exist on one node. For a relational embedder that is
@@ -255,7 +248,6 @@ consistent across the read and write phases. *(Shipped as
   reserved as an embedder-owned range. A `DiagCode::ALL` test asserts
   no cyrs-defined code lands in it; cyrs deliberately defines no
   `E45xx`–`E49xx` variant of its own.
-- **Related:** `docs/embedder-issues/0003` (typed diagnostic codes).
 
 **Problem.** cyrs's `cyrs-diag` code ranges (spec §10.2) are `E0xxx`
 syntax, `E1xxx` name resolution, `E2xxx` schema-free sema, `E3xxx`
@@ -289,7 +281,6 @@ range is `E4500..=E4999`, comfortably covering pgGraph's
   `lower_parse(&Parse)` now return `Result<Statement, HirLowerError>`;
   the new `cyrs-hir` `error` module defines `HirLowerError` with
   `ParseFailed` and `Invariant` variants. No panic boundary needed.
-- **Related:** `docs/embedder-issues/0001`, `0010`.
 
 **Problem.** `cyrs_hir::lower::lower_statement(&str) -> Statement` and
 `lower_parse(&Parse) -> Statement` both return `Statement`
@@ -321,7 +312,6 @@ not required — pgGraph only needs a non-panicking failure path.
   rather than the `TextRange` originally asked for. This folds in
   embedder-issue 0008 (the `TextRange → Range<usize>` conversion):
   pgGraph gets a Postgres-ready byte offset in one call.
-- **Related:** `docs/embedder-issues/0008` (span ↔ byte-range).
 
 **Context.** Postgres `errposition()` takes a byte offset into the
 query string; pgGraph wants to render carets under offending tokens.
@@ -391,7 +381,6 @@ empty-key aggregates.
   crates.io (2026-05-10). pgGraph can pin a crates.io version for
   release; it keeps the `../../cyrs` path dependency for M1–M5
   co-development and flips to `0.1.0` before shipping.
-- **Related:** `docs/embedder-issues/0005` (crate naming).
 
 **Problem.** pgGraph depends on cyrs via a path dependency
 (`../../cyrs`). That is fine for co-development but cannot ship: a

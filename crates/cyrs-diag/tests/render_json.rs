@@ -36,7 +36,7 @@ fn minimal_error_shape() {
 
 #[test]
 fn all_severity_names_are_lowercase() {
-    let mut d = Diagnostic::warning(DiagCode::W6001, rng(0, 3), "dead WITH");
+    let mut d = Diagnostic::warning(DiagCode::W6011, rng(0, 3), "dead WITH");
     assert_eq!(to_json(&d)["severity"], Value::from("warning"));
 
     d.severity = Severity::Note;

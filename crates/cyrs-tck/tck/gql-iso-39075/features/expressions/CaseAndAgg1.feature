@@ -14,7 +14,6 @@
 Feature: CaseAndAgg1 - CASE expressions and aggregate functions
 
   # ISO/IEC 39075:2024 §20.7 — searched-CASE in projection.
-  @covers:caseExpression,searchedCase,searchedWhenClause,elseClause,result,resultExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [1] Searched CASE expression with ELSE
     Given an empty graph
     When executing query:
@@ -25,7 +24,6 @@ Feature: CaseAndAgg1 - CASE expressions and aggregate functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.7 — simple-CASE with operand and WHEN values.
-  @covers:caseExpression,simpleCase,simpleWhenClause,whenOperandList,whenOperand,caseOperand,elseClause,result,resultExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [2] Simple CASE with operand
     Given an empty graph
     When executing query:
@@ -40,7 +38,6 @@ Feature: CaseAndAgg1 - CASE expressions and aggregate functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.9 — COUNT(*) aggregate.
-  @covers:aggregateFunction,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [3] COUNT(*) aggregate
     Given an empty graph
     When executing query:
@@ -51,7 +48,6 @@ Feature: CaseAndAgg1 - CASE expressions and aggregate functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.9 — generalSetFunction (SUM) over expression.
-  @covers:aggregateFunction,generalSetFunction,generalSetFunctionType,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [4] SUM aggregate over property
     Given an empty graph
     When executing query:
@@ -62,7 +58,6 @@ Feature: CaseAndAgg1 - CASE expressions and aggregate functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.9 — AVG, MIN, MAX in a single projection.
-  @covers:aggregateFunction,generalSetFunction,generalSetFunctionType,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [5] AVG, MIN, MAX aggregates
     Given an empty graph
     When executing query:
@@ -73,7 +68,6 @@ Feature: CaseAndAgg1 - CASE expressions and aggregate functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.9 — DISTINCT setQuantifier inside generalSetFunction.
-  @covers:aggregateFunction,generalSetFunction,generalSetFunctionType,setQuantifier,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [6] COUNT DISTINCT aggregate
     Given an empty graph
     When executing query:

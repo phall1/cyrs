@@ -19,18 +19,12 @@ path = "src/main.rs"
 cyrs-db            = { workspace = true }
 cyrs-diag          = { workspace = true }
 cyrs-fmt           = { workspace = true }
-cyrs-hir           = { workspace = true }
 cyrs-lang-services = { workspace = true }
 cyrs-plan          = { workspace = true, features = ["serde"] }
-cyrs-schema        = { workspace = true }
-cyrs-sema          = { workspace = true }
+cyrs-schema        = { workspace = true, features = ["serde"] }
 cyrs-syntax        = { workspace = true }
-serde                = { workspace = true }
-serde_json           = { workspace = true }
-anyhow               = { workspace = true }
-smol_str             = { workspace = true }
-tracing              = { workspace = true }
-tracing-subscriber   = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

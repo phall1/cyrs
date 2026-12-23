@@ -1,3 +1,0 @@
-error[E0036]: expected expression in RETURN item
- --> missing_return_body.cypher:16
-

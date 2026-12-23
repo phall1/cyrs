@@ -16,16 +16,12 @@ name = "cyrs_db"
 
 [dependencies]
 cyrs-syntax = { workspace = true }
-cyrs-ast    = { workspace = true }
 cyrs-hir    = { workspace = true }
 cyrs-sema   = { workspace = true }
 cyrs-schema = { workspace = true }
 cyrs-diag   = { workspace = true }
 cyrs-plan   = { workspace = true }
-cyrs-fmt    = { workspace = true }
-smol_str      = { workspace = true }
 indexmap      = { workspace = true }
-tracing       = { workspace = true }
 salsa         = { workspace = true }
 
 [package.metadata.docs.rs]

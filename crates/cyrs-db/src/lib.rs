@@ -1,610 +1,409 @@
-//! `cyrs-db` — incremental analysis database (spec 0001 §11).
+//! Incremental analysis of a set of Cypher and GQL files (spec 0001 §11).
 //!
-//! This crate builds on the Salsa skeleton from `cy-zx6` and adds the
-//! complete input-query surface from spec §11.2 (`cy-nk7`), plus the
-//! `FileId` model, snapshot API, and workspace-scoped `SchemaProvider`
-//! wiring from spec §11.4–§11.5 (`cy-amr`).
+//! [`Database`] holds sources and answers questions about them, recomputing
+//! only what an edit invalidated:
 //!
-//! ## Primary API (spec §11.4–§11.5)
+//! ```text
+//! source ── parse_cst ── program ─┬─ analysis ── all_diagnostics
+//!                      schema ────┘
+//!                         program ── plan_of
+//! ```
 //!
-//! See [`workspace`] for the high-level `Database` + `FileId` + snapshot API
-//! intended for consumers (`cyrs-lsp`, `cyrs-agent`, `cyrs-cli`,
-//! `cyrs-tck`).
+//! ```
+//! use std::path::Path;
+//! use cyrs_db::{Database, DialectMode};
 //!
-//! - [`workspace::Database`] — workspace-scoped database.  Owns a
-//!   [`CypherDatabase`] plus a `FileId → SourceFile` registry.
-//! - [`workspace::FileId`] — stable u32 handle, the unit of caching (§11.4).
-//! - [`workspace::DatabaseSnapshot`] — `Send` read-only snapshot for
-//!   cross-thread queries (§11.5).
-//! - [`workspace::UnknownFileId`] — error returned for stale handles.
+//! let mut db = Database::new();
+//! let file = db.open_file(Path::new("q.cypher"), "MATCH (n) RETURN m".into(), DialectMode::default());
+//! assert_eq!(db.all_diagnostics(file)?[0].message, "unresolved variable `m`");
 //!
-//! ## Salsa internals (low-level, for crate authors)
+//! db.update_file(file, "MATCH (n) RETURN n".into())?;
+//! assert!(db.all_diagnostics(file)?.is_empty());
+//! println!("{}", db.plan_of(file)?.expect("a valid query has a plan"));
+//! # Ok::<(), cyrs_db::UnknownFileId>(())
+//! ```
 //!
-//! - [`SourceFile`] — Salsa `#[input]` for per-file `source` + `dialect`.
-//! - [`inputs::FileOptions`] — Salsa `#[input]` for per-file [`inputs::AnalysisOptions`].
-//! - [`inputs::WorkspaceInputs`] — Salsa `#[input]` for workspace-scoped schema (§11.4).
-//! - [`inputs::options_digest`] — `#[salsa::tracked]` derived query: stable u64 hash
-//!   of `AnalysisOptions`, used to gate all analysis-dependent derived queries.
-//! - [`CypherDatabase`] — the concrete `salsa::Database` impl.
-//! - [`CypherDb`] — the database trait that all concrete DBs implement.
-//! - [`ParseOutput`] — memoised result of parsing a [`SourceFile`].
-//! - [`parse_cst`] — first derived query: lossless CST, re-evaluated only
-//!   when `source` changes.
+//! [`Database::snapshot`] gives a read-only view for another thread. Writing
+//! to the database cancels queries that still run on a snapshot.
 //!
-//! ## Input query surface (spec §11.2)
-//!
-//! | Query                             | Salsa kind        | Scope     |
-//! |-----------------------------------|-------------------|-----------|
-//! | `source_text(file) -> &str`       | `#[input]` field  | per-file  |
-//! | `dialect(file) -> DialectMode`    | `#[input]` field  | per-file  |
-//! | `options(file) -> AnalysisOptions`| `#[input]` field  | per-file  |
-//! | `options_digest(file) -> u64`     | `#[tracked]`      | per-file  |
-//! | `schema() -> Option<Arc<dyn …>>`  | `#[input]` field  | workspace |
-//!
-//! ## Legacy facade API (preserved for backward compat)
-//!
-//! The legacy [`LegacyDatabase`] / legacy `FileId` (u32 newtype) remain
-//! exported under their old names for backward compatibility while binary
-//! crates migrate to the new [`workspace::Database`] API.
-//!
-//! ## Send + Sync / snapshot semantics (spec §11.5)
-//!
-//! `CypherDatabase` is `Clone`.  Cloning shares the `Arc<Zalsa>` backing
-//! store and creates a fresh `ZalsaLocal`, producing a snapshot.  The clone
-//! can be sent to another thread for concurrent read queries (`Send`).
-//! Writes require `&mut self` and block until all clones are dropped.
+//! `salsa` is an implementation detail: no crate above this one sees it.
 
 #![forbid(unsafe_code)]
-#![doc(html_root_url = "https://docs.rs/cyrs-db/0.0.1")]
 
-pub mod inputs;
-pub mod options;
-pub mod queries;
-pub mod workspace;
+mod queries;
 
-pub use inputs::{AnalysisOptions, FileOptions, WorkspaceInputs, options_digest};
-pub use options::DatabaseOptions;
-pub use queries::{
-    Analysis, AstOutput, DiagnosticsOutput, PlanOutput, ResolvedNamesOutput, all_diagnostics,
-    analyse_file, parse_ast, plan_of, resolved_names, sema_diagnostics,
-};
-pub use workspace::{Database, DatabaseSnapshot, FileId, UnknownFileId};
-
+use std::fmt;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cyrs_syntax::{Parse, parse};
+use cyrs_diag::Diagnostic;
+use cyrs_hir::Program;
+use cyrs_plan::{Plan, PlanError};
+use cyrs_schema::SchemaProvider;
+use cyrs_syntax::{Parse, TextEdit};
+use indexmap::IndexMap;
 use salsa::Setter as _;
 
-// ---------------------------------------------------------------------------
-// Dialect mode (spec §9)
-// ---------------------------------------------------------------------------
+pub use cyrs_sema::{Analysis, DialectMode, SemaOptions, Type};
 
-/// Dialect mode selected at parse time.  Spec §9.
-///
-/// Marked `#[non_exhaustive]` (cy-2i9.1) so new dialects can land
-/// without forcing a SemVer-major release.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum DialectMode {
-    /// GQL-aligned parsing (default).
-    #[default]
-    GqlAligned,
-    /// openCypher 9 compatibility mode.
-    OpenCypherV9,
-}
+use queries::{Source, Storage, Workspace};
 
-// ---------------------------------------------------------------------------
-// Compile-time Send / Sync assertion helpers (no unsafe)
-// ---------------------------------------------------------------------------
-
-macro_rules! assert_send {
-    ($T:ty) => {
-        const _: () = {
-            fn _check()
-            where
-                $T: Send,
-            {
-            }
-        };
-    };
-}
-
-macro_rules! assert_sync {
-    ($T:ty) => {
-        const _: () = {
-            fn _check()
-            where
-                $T: Sync,
-            {
-            }
-        };
-    };
-}
-
-// ---------------------------------------------------------------------------
-// ParseOutput — newtype wrapping Arc<Parse> with pointer-equality Eq
-//
-// Salsa tracked functions require Output: Eq so that it can detect whether
-// re-execution produced the same value (§11.3).  `Parse` itself does not
-// implement `Eq`, so we wrap it in an `Arc` and compare by pointer identity.
-// Two re-executions of an unchanged source return the cached Arc, so they
-// compare equal.  A mutation produces a fresh `Arc`, so they compare unequal.
-// ---------------------------------------------------------------------------
-
-/// Memoised result of parsing a [`SourceFile`].
-///
-/// Wraps an `Arc<Parse>`; equality is by pointer identity so that Salsa
-/// can detect when re-parsing produced the same tree.
-#[derive(Debug, Clone)]
-pub struct ParseOutput(Arc<Parse>);
-
-impl ParseOutput {
-    fn new(p: Parse) -> Self {
-        Self(Arc::new(p))
-    }
-
-    /// Access the underlying [`Parse`].
-    #[must_use]
-    pub fn parse(&self) -> &Parse {
-        &self.0
-    }
-
-    /// Strong-reference count of the wrapped `Arc<Parse>`.
-    ///
-    /// Exposed so tests and memory-diagnostics tooling can observe Salsa
-    /// memo retention (§11.6): after a `FileId` is evicted and the next
-    /// revision replaces the memo entry for its `SourceFile`, the old
-    /// `ParseOutput` held by the memo is dropped and any caller-held clone
-    /// of its `Arc<Parse>` sees its strong count drop to 1.
-    #[must_use]
-    pub fn strong_count(&self) -> usize {
-        Arc::strong_count(&self.0)
-    }
-}
-
-impl PartialEq for ParseOutput {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for ParseOutput {}
-
-// Salsa requires Output: Send + Sync.
-// Arc<Parse> is Send+Sync because GreenNode (Arc-backed) and Vec<SyntaxError>
-// (all fields Send+Sync) are Send+Sync.
-assert_send!(ParseOutput);
-assert_sync!(ParseOutput);
-
-// ---------------------------------------------------------------------------
-// Salsa: input structs
-// ---------------------------------------------------------------------------
-
-mod source_file_input {
-    // Wrapping the `#[salsa::input]` in a private module lets us put
-    // `#![allow(missing_docs)]` at inner-module scope so the macro's
-    // generated impl block inherits the exemption.  The struct
-    // itself is re-exported below.  Outer-item `#[allow]` attributes
-    // do not propagate into Salsa's expansion.
-    #![allow(missing_docs)]
-
-    use super::DialectMode;
-
-    /// A single source file tracked by the incremental database.
-    ///
-    /// Fields:
-    /// - `source` — raw UTF-8 source text.
-    /// - `dialect` — parsing dialect (spec §9).
-    /// - `options_digest` — hash of analysis options.  Full shape deferred to
-    ///   bead cy-nk7; zero is a valid "no options" value.
-    #[salsa::input]
-    pub struct SourceFile {
-        /// Raw UTF-8 source text for this file.
-        #[returns(ref)]
-        pub source: String,
-
-        /// Dialect used when parsing this file.
-        #[returns(copy)]
-        pub dialect: DialectMode,
-
-        /// Hash of options that affect derived queries.
-        /// Shape is stabilised in cy-nk7; zero is a valid "no options" value.
-        #[returns(copy)]
-        pub options_digest: u64,
-    }
-}
-pub use source_file_input::SourceFile;
-
-// ---------------------------------------------------------------------------
-// Salsa: derived queries
-// ---------------------------------------------------------------------------
-
-/// Parse a [`SourceFile`] into a lossless CST.
-///
-/// The result is memoised; it is re-evaluated only when `source` changes. See [`ParseOutput`]
-/// for equality semantics.
-#[salsa::tracked(lru = 256, returns(clone))]
-pub fn parse_cst(db: &dyn CypherDb, file: SourceFile) -> ParseOutput {
-    ParseOutput::new(parse(file.source(db)))
-}
-
-/// Adjust the LRU capacity of [`parse_cst`] at runtime.
-///
-/// Called by [`workspace::Database::with_options`] to apply
-/// [`options::DatabaseOptions::parse_lru`].  Must be called before any
-/// queries are issued.
-pub fn set_parse_cst_lru(db: &mut impl CypherDb, cap: usize) {
-    parse_cst::set_lru_capacity(db, cap);
-}
-
-// ---------------------------------------------------------------------------
-// Salsa: database trait + concrete struct
-// ---------------------------------------------------------------------------
-
-/// Trait that all concrete databases in this workspace implement.
-///
-/// Using a trait lets downstream crates write `&dyn CypherDb` functions
-/// that are testable against mock databases.
-#[salsa::db]
-pub trait CypherDb: salsa::Database {}
-
-/// The concrete incremental database (Salsa 2022-style, spec §11.1).
-///
-/// ## Send + Sync via snapshots (spec §11.5)
-///
-/// `CypherDatabase` is `Send` but not `Sync` — `ZalsaLocal` contains
-/// per-thread `UnsafeCell` state by design.  Thread-safety is achieved via
-/// snapshots: `clone()` shares the `Arc<Zalsa>` backing store and produces a
-/// fresh `ZalsaLocal`, allowing the clone to be sent to another thread and
-/// queried concurrently.  The LSP server clones once per request; the CLI
-/// never needs to.
-#[salsa::db]
-#[derive(Clone, Default)]
-pub struct CypherDatabase {
-    storage: salsa::Storage<Self>,
-}
-
-impl std::fmt::Debug for CypherDatabase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CypherDatabase").finish_non_exhaustive()
-    }
-}
-
-impl CypherDatabase {
-    /// Construct a new, empty database.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Create a new [`SourceFile`] input with the given source text,
-    /// using the default dialect and a zero options digest.
-    pub fn new_source_file(&mut self, source: impl Into<String>) -> SourceFile {
-        SourceFile::new(self, source.into(), DialectMode::default(), 0)
-    }
-
-    /// Create a new [`SourceFile`] input with explicit dialect and digest.
-    pub fn new_source_file_with(
-        &mut self,
-        source: impl Into<String>,
-        dialect: DialectMode,
-        options_digest: u64,
-    ) -> SourceFile {
-        SourceFile::new(self, source.into(), dialect, options_digest)
-    }
-
-    /// Update the source text of an existing [`SourceFile`], bumping the
-    /// Salsa revision so that derived queries are invalidated.
-    pub fn set_source(&mut self, file: SourceFile, source: impl Into<String>) {
-        file.set_source(self).to(source.into());
-    }
-
-    /// Update the dialect of an existing [`SourceFile`].
-    pub fn set_dialect(&mut self, file: SourceFile, dialect: DialectMode) {
-        file.set_dialect(self).to(dialect);
-    }
-
-    /// Create a new [`FileOptions`] input with the given [`AnalysisOptions`].
-    pub fn new_file_options(&mut self, options: AnalysisOptions) -> FileOptions {
-        FileOptions::new(self, options)
-    }
-
-    /// Update the [`AnalysisOptions`] of an existing [`FileOptions`] input.
-    ///
-    /// Bumps the Salsa revision for `file_opts`, which cascades through
-    /// `options_digest` and all derived queries that read it.
-    pub fn set_options(&mut self, file_opts: FileOptions, options: AnalysisOptions) {
-        file_opts.set_options(self).to(options);
-    }
-
-    /// Create a new [`WorkspaceInputs`] input.
-    ///
-    /// There should be exactly one `WorkspaceInputs` per database.
-    /// Call this once at database initialisation; update it with
-    /// [`set_schema`](Self::set_schema).
-    pub fn new_workspace_inputs(
-        &mut self,
-        schema: Option<Arc<dyn cyrs_schema::SchemaProvider>>,
-    ) -> WorkspaceInputs {
-        WorkspaceInputs::new(self, schema)
-    }
-
-    /// Update the workspace-scoped schema.
-    ///
-    /// Invalidates all derived queries that depend on the schema.
-    pub fn set_schema(
-        &mut self,
-        ws: WorkspaceInputs,
-        schema: Option<Arc<dyn cyrs_schema::SchemaProvider>>,
-    ) {
-        ws.set_schema(self).to(schema);
-    }
-}
-
-#[salsa::db]
-impl salsa::Database for CypherDatabase {}
-
-#[salsa::db]
-impl CypherDb for CypherDatabase {}
-
-// CypherDatabase is Send (salsa adds `unsafe impl Send` via the #[salsa::db]
-// macro) but not Sync.
-assert_send!(CypherDatabase);
-
-// ---------------------------------------------------------------------------
-// Legacy thin facade — preserved for backward compatibility.
-//
-// Binary crates (cyrs-cli, cyrs-agent) and cyrs-testkit depend on this
-// API.  They will migrate to the new `workspace::Database` in subsequent beads.
-// ---------------------------------------------------------------------------
-
-use std::sync::Mutex as StdMutex;
-
-use cyrs_diag::{Diagnostic, DiagnosticsSink};
-use cyrs_fmt::{FormatOptions, format_with as fmt_format_with};
-use cyrs_schema::{EmptySchema, SchemaProvider};
-use cyrs_sema::SemaOptions;
-use smol_str::SmolStr;
-
-/// File identity within the legacy [`LegacyDatabase`].
-///
-/// Deprecated: use [`workspace::FileId`] with [`workspace::Database`] instead.
+/// Names a file of one [`Database`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LegacyFileId(pub u32);
+pub struct FileId(pub u32);
 
-#[derive(Default)]
-struct LegacyInner {
-    sources: indexmap::IndexMap<LegacyFileId, Arc<str>>,
-    dialects: indexmap::IndexMap<LegacyFileId, DialectMode>,
-    #[allow(dead_code)] // consumed when sema passes are wired in
-    sema_opts: SemaOptions,
-    next_file_id: u32,
+impl fmt::Display for FileId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FileId({})", self.0)
+    }
 }
 
-/// Legacy analysis database (non-incremental).  Preserved for backward
-/// compatibility while binary crates migrate to [`workspace::Database`].
+/// The file was never opened, or has been removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnknownFileId(pub FileId);
+
+impl fmt::Display for UnknownFileId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown FileId: {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownFileId {}
+
+#[derive(Clone)]
+struct FileRecord {
+    source: Source,
+    path: Arc<Path>,
+}
+
+/// A read-only view of a [`Database`] that can move to another thread.
+#[derive(Clone)]
+pub struct DatabaseSnapshot {
+    storage: Storage,
+    workspace: Workspace,
+    files: Arc<IndexMap<FileId, FileRecord>>,
+}
+
+impl fmt::Debug for DatabaseSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("Database");
+        out.field("num_files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every method fails with [`UnknownFileId`] for a file that is not open.
+#[allow(clippy::missing_errors_doc)]
+impl DatabaseSnapshot {
+    fn record(&self, id: FileId) -> Result<&FileRecord, UnknownFileId> {
+        self.files.get(&id).ok_or(UnknownFileId(id))
+    }
+
+    fn source(&self, id: FileId) -> Result<Source, UnknownFileId> {
+        Ok(self.record(id)?.source)
+    }
+
+    /// The syntax tree and syntax errors.
+    pub fn parse_cst(&self, id: FileId) -> Result<Arc<Parse>, UnknownFileId> {
+        Ok(queries::parse(&self.storage, self.source(id)?))
+    }
+
+    /// The resolved program.
+    pub fn program(&self, id: FileId) -> Result<Arc<Program>, UnknownFileId> {
+        Ok(queries::program(&self.storage, self.source(id)?))
+    }
+
+    /// Diagnostics and types.
+    pub fn analysis(&self, id: FileId) -> Result<Arc<Analysis>, UnknownFileId> {
+        let source = self.source(id)?;
+        Ok(queries::analysis(&self.storage, source, self.workspace))
+    }
+
+    /// Everything wrong with the file, in source order.
+    pub fn all_diagnostics(&self, id: FileId) -> Result<Diagnostics, UnknownFileId> {
+        self.analysis(id).map(Diagnostics)
+    }
+
+    /// The logical plan, or why there is none. A file without errors has one.
+    pub fn plan_of(&self, id: FileId) -> Result<Result<Arc<Plan>, PlanError>, UnknownFileId> {
+        Ok(queries::plan(&self.storage, self.source(id)?))
+    }
+
+    /// The source text.
+    pub fn source_of(&self, id: FileId) -> Result<Arc<str>, UnknownFileId> {
+        Ok(self.source(id)?.text(&self.storage))
+    }
+
+    /// The path the file was opened with.
+    pub fn path_of(&self, id: FileId) -> Result<&Path, UnknownFileId> {
+        self.record(id).map(|record| &*record.path)
+    }
+
+    /// Every file, in the order they were opened.
+    pub fn file_ids(&self) -> impl Iterator<Item = FileId> + '_ {
+        self.files.keys().copied()
+    }
+
+    /// The schema that files are checked against.
+    #[must_use]
+    pub fn schema(&self) -> Option<Arc<dyn SchemaProvider>> {
+        self.workspace.schema(&self.storage)
+    }
+}
+
+/// The diagnostics of one file; a cheap handle to a shared list.
+#[derive(Debug, Clone)]
+pub struct Diagnostics(Arc<Analysis>);
+
+impl Deref for Diagnostics {
+    type Target = [Diagnostic];
+
+    fn deref(&self) -> &[Diagnostic] {
+        &self.0.diagnostics
+    }
+}
+
+/// Sources, a schema, and everything derived from them.
 ///
-/// `Send + Sync` via `Mutex`-guarded interior.  The incremental replacement
-/// is [`workspace::Database`] / [`CypherDatabase`].
-pub struct LegacyDatabase {
-    inner: StdMutex<LegacyInner>,
-    schema: StdMutex<Arc<dyn SchemaProvider>>,
+/// Dereferences to [`DatabaseSnapshot`] for reading.
+pub struct Database {
+    view: DatabaseSnapshot,
+    /// Inputs of removed files. `salsa` never frees an input, so an editor
+    /// that opens and closes files all day would otherwise grow without bound.
+    free: Vec<Source>,
+    next_id: u32,
 }
 
-impl Default for LegacyDatabase {
+impl Deref for Database {
+    type Target = DatabaseSnapshot;
+
+    fn deref(&self) -> &DatabaseSnapshot {
+        &self.view
+    }
+}
+
+impl fmt::Debug for Database {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.view.fmt(f)
+    }
+}
+
+impl Default for Database {
     fn default() -> Self {
         Self::new()
     }
 }
 
-// `LegacyDatabase` is the pre-workspace u32-FileId façade kept for
-// backward compatibility while binary crates migrate to the new
-// `workspace::Database`.  Its methods are intentionally thin
-// wrappers and document themselves; the module-level doc already
-// explains the migration status.  `#[allow(missing_docs)]` on the
-// whole impl avoids churning through 10+ trivial one-liners that
-// will be deleted alongside the façade.
-#[allow(missing_docs)]
-impl LegacyDatabase {
+impl Database {
+    /// An empty database without a schema.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            inner: StdMutex::new(LegacyInner::default()),
-            schema: StdMutex::new(Arc::new(EmptySchema)),
+        let storage = Storage::default();
+        let workspace = Workspace::new(&storage, None);
+        Database {
+            view: DatabaseSnapshot {
+                storage,
+                workspace,
+                files: Arc::default(),
+            },
+            free: Vec::new(),
+            next_id: 0,
         }
     }
 
-    pub fn set_schema(&self, schema: Arc<dyn SchemaProvider>) {
-        *self.schema.lock().expect("db mutex") = schema;
-    }
-
-    pub fn allocate_file(&self) -> LegacyFileId {
-        let mut i = self.inner.lock().expect("db mutex");
-        let id = LegacyFileId(i.next_file_id);
-        i.next_file_id += 1;
+    /// Adds a file.
+    pub fn open_file(&mut self, path: &Path, source: String, dialect: DialectMode) -> FileId {
+        let options = SemaOptions {
+            dialect,
+            ..SemaOptions::default()
+        };
+        let storage = &mut self.view.storage;
+        let source = match self.free.pop() {
+            Some(input) => {
+                input.set_text(storage).to(source.into());
+                input.set_options(storage).to(Arc::new(options));
+                input
+            }
+            None => Source::new(storage, source.into(), Arc::new(options)),
+        };
+        let id = FileId(self.next_id);
+        self.next_id += 1;
+        let path = PathBuf::from(path).into();
+        Arc::make_mut(&mut self.view.files).insert(id, FileRecord { source, path });
         id
     }
 
-    pub fn set_source(&self, file: LegacyFileId, src: impl Into<Arc<str>>) {
-        let mut i = self.inner.lock().expect("db mutex");
-        i.sources.insert(file, src.into());
+    /// Replaces the text of a file.
+    ///
+    /// # Errors
+    /// If `id` is not open.
+    pub fn update_file(&mut self, id: FileId, new_source: String) -> Result<(), UnknownFileId> {
+        let source = self.source(id)?;
+        source
+            .set_text(&mut self.view.storage)
+            .to(new_source.into());
+        Ok(())
     }
 
-    pub fn set_dialect(&self, file: LegacyFileId, d: DialectMode) {
-        let mut i = self.inner.lock().expect("db mutex");
-        i.dialects.insert(file, d);
+    /// Applies one edit to a file.
+    ///
+    /// # Errors
+    /// If `id` is not open.
+    pub fn edit_file(&mut self, id: FileId, edit: &TextEdit) -> Result<(), UnknownFileId> {
+        let text = edit.apply(&self.source_of(id)?);
+        self.update_file(id, text)
     }
 
-    fn source_of_inner(&self, file: LegacyFileId) -> Arc<str> {
-        let i = self.inner.lock().expect("db mutex");
-        i.sources
-            .get(&file)
-            .cloned()
-            .unwrap_or_else(|| Arc::from(""))
+    /// Replaces the options a file is checked with.
+    ///
+    /// # Errors
+    /// If `id` is not open.
+    pub fn set_options(&mut self, id: FileId, options: SemaOptions) -> Result<(), UnknownFileId> {
+        let source = self.source(id)?;
+        source
+            .set_options(&mut self.view.storage)
+            .to(Arc::new(options));
+        Ok(())
     }
 
+    /// Forgets a file. Its id is not used again.
+    ///
+    /// # Errors
+    /// If `id` is not open.
+    pub fn remove_file(&mut self, id: FileId) -> Result<(), UnknownFileId> {
+        let files = Arc::make_mut(&mut self.view.files);
+        let record = files.shift_remove(&id).ok_or(UnknownFileId(id))?;
+        record.source.set_text(&mut self.view.storage).to("".into());
+        self.free.push(record.source);
+        Ok(())
+    }
+
+    /// Replaces the schema that files are checked against.
+    pub fn set_schema(&mut self, schema: Option<Arc<dyn SchemaProvider>>) {
+        let workspace = self.view.workspace;
+        workspace.set_schema(&mut self.view.storage).to(schema);
+    }
+
+    /// A read-only view of the current state for another thread.
     #[must_use]
-    pub fn parse(&self, file: LegacyFileId) -> Parse {
-        let src = self.source_of_inner(file);
-        parse(&src)
-    }
-
-    #[must_use]
-    pub fn diagnostics(&self, file: LegacyFileId) -> Vec<Diagnostic> {
-        let _parse = self.parse(file);
-        let sink = DiagnosticsSink::new();
-        sink.into_sorted()
-    }
-
-    #[must_use]
-    pub fn formatted(&self, file: LegacyFileId, opts: &FormatOptions) -> SmolStr {
-        let src = self.source_of_inner(file);
-        fmt_format_with(&src, opts)
-            .expect("formatter is infallible")
-            .into()
+    pub fn snapshot(&self) -> DatabaseSnapshot {
+        self.view.clone()
     }
 }
 
-impl std::fmt::Debug for LegacyDatabase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LegacyDatabase").finish_non_exhaustive()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+const _: fn() = || {
+    fn send<T: Send>() {}
+    fn send_sync<T: Send + Sync>() {}
+    send::<Database>();
+    send::<DatabaseSnapshot>();
+    send_sync::<Diagnostics>();
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cyrs_schema::InMemorySchema;
 
-    // --- Salsa / CypherDatabase tests ---
+    fn open(source: &str) -> (Database, FileId) {
+        let mut db = Database::new();
+        let id = db.open_file(Path::new("a.cypher"), source.into(), DialectMode::default());
+        (db, id)
+    }
 
-    /// Basic construction: create a DB, create a [`SourceFile`], run the
-    /// derived query, check the CST round-trips the source.
+    fn messages(db: &Database, id: FileId) -> Vec<String> {
+        let found = db.all_diagnostics(id).unwrap();
+        found.iter().map(|d| d.message.to_string()).collect()
+    }
+
     #[test]
-    fn parse_cst_basic() {
-        let mut db = CypherDatabase::new();
-        let file = db.new_source_file("MATCH (n) RETURN n");
-        let out = parse_cst(&db, file);
-        assert_eq!(
-            out.parse().syntax().to_string(),
-            "MATCH (n) RETURN n",
-            "lossless CST round-trip"
+    fn results_are_shared_until_the_text_changes() {
+        let (mut db, id) = open("MATCH (n) RETURN n");
+        let first = db.program(id).unwrap();
+        assert!(Arc::ptr_eq(&first, &db.program(id).unwrap()));
+        db.update_file(id, "RETURN 1".into()).unwrap();
+        assert!(!Arc::ptr_eq(&first, &db.program(id).unwrap()));
+        assert_eq!(db.parse_cst(id).unwrap().syntax().to_string(), "RETURN 1");
+    }
+
+    #[test]
+    fn a_schema_change_rechecks_but_does_not_reparse() {
+        let (mut db, id) = open("MATCH (n:Ghost) RETURN n");
+        let parse = db.parse_cst(id).unwrap();
+        assert!(messages(&db, id).is_empty());
+        let schema = InMemorySchema::builder()
+            .add_label("Person".into(), Vec::new())
+            .build()
+            .unwrap();
+        db.set_schema(Some(Arc::new(schema)));
+        assert_eq!(messages(&db, id), ["unknown label `:Ghost`"]);
+        assert!(Arc::ptr_eq(&parse, &db.parse_cst(id).unwrap()));
+        db.set_schema(None);
+        assert!(messages(&db, id).is_empty());
+    }
+
+    #[test]
+    fn options_apply_per_file() {
+        let (mut db, a) = open("RETURN 1 NEXT RETURN 2 AS x");
+        assert!(messages(&db, a).is_empty());
+        let b = db.open_file(
+            Path::new("b.cypher"),
+            "RETURN 1 NEXT RETURN 2 AS x".into(),
+            DialectMode::OpenCypherV9,
         );
-    }
-
-    /// Calling `parse_cst` twice returns the same `Arc` (pointer equality),
-    /// proving Salsa returned the cached result.
-    #[test]
-    fn parse_cst_cached() {
-        let mut db = CypherDatabase::new();
-        let file = db.new_source_file("RETURN 1");
-        let out1 = parse_cst(&db, file);
-        let out2 = parse_cst(&db, file);
-        // Same Arc pointer → cached, not re-executed.
-        assert!(
-            Arc::ptr_eq(&out1.0, &out2.0),
-            "second call should return cached ParseOutput"
-        );
-    }
-
-    /// Modifying the source bumps the revision and causes `parse_cst` to
-    /// re-execute, producing a new `Arc`.
-    #[test]
-    fn parse_cst_invalidates_on_source_change() {
-        let mut db = CypherDatabase::new();
-        let file = db.new_source_file("MATCH (n) RETURN n");
-
-        let out1 = parse_cst(&db, file);
-        assert_eq!(out1.parse().syntax().to_string(), "MATCH (n) RETURN n");
-
-        // Mutate the source → revision bump.
-        db.set_source(file, "RETURN 42");
-
-        let out2 = parse_cst(&db, file);
-        assert_eq!(out2.parse().syntax().to_string(), "RETURN 42");
-
-        // Different Arc pointer → query was re-executed.
-        assert!(
-            !Arc::ptr_eq(&out1.0, &out2.0),
-            "parse_cst should re-execute after source change"
-        );
-    }
-
-    /// Cloning the DB creates a snapshot that can be sent to another thread.
-    /// Both clones share `Arc<Zalsa>` so they see the same revision; each has
-    /// its own `ZalsaLocal` allowing concurrent reads without `&mut`.
-    #[test]
-    fn snapshot_is_send_and_readable() {
-        let mut db = CypherDatabase::new();
-        let file = db.new_source_file("RETURN 1");
-
-        // Parse once to populate the memo cache.
-        let out1 = parse_cst(&db, file);
-        assert_eq!(out1.parse().syntax().to_string(), "RETURN 1");
-
-        // Clone = snapshot that can be sent to another thread.
-        let snapshot = db.clone();
-
-        // The snapshot can run queries (no &mut needed).
-        let out_snap = parse_cst(&snapshot, file);
-        assert_eq!(
-            out_snap.parse().syntax().to_string(),
-            "RETURN 1",
-            "snapshot sees the same state"
-        );
-
-        // The snapshot can be sent across thread boundaries.
-        let out_thread =
-            std::thread::spawn(move || parse_cst(&snapshot, file).parse().syntax().to_string())
-                .join()
-                .expect("thread panicked");
-        assert_eq!(out_thread, "RETURN 1");
-    }
-
-    /// `CypherDatabase` is `Send`; `ParseOutput` is `Send + Sync`.
-    #[test]
-    fn send_sync_properties() {
-        fn require_send<T: Send>(_: T) {}
-        fn require_send_sync<T: Send + Sync>(_: T) {}
-
-        let db = CypherDatabase::new();
-        require_send(db);
-
-        let mut db2 = CypherDatabase::new();
-        let file = db2.new_source_file("RETURN 1");
-        let out = parse_cst(&db2, file);
-        require_send_sync(out);
-    }
-
-    /// Empty source produces a valid (empty) CST and no parse errors.
-    #[test]
-    fn empty_source_ok() {
-        let mut db = CypherDatabase::new();
-        let file = db.new_source_file("");
-        let out = parse_cst(&db, file);
-        assert_eq!(out.parse().syntax().to_string(), "");
-        assert!(out.parse().errors().is_empty());
-    }
-
-    // --- Legacy LegacyDatabase tests (backward compat) ---
-
-    #[test]
-    fn legacy_parse_through_db() {
-        let db = LegacyDatabase::new();
-        let f = db.allocate_file();
-        db.set_source(f, "MATCH (n) RETURN n");
-        let p = db.parse(f);
-        assert_eq!(p.syntax().to_string(), "MATCH (n) RETURN n");
+        assert_eq!(messages(&db, b).len(), 1);
+        let hints = vec![("p".into(), Type::String)];
+        db.update_file(a, "RETURN $p - 1".into()).unwrap();
+        assert!(messages(&db, a).is_empty());
+        let options = SemaOptions {
+            parameter_hints: hints,
+            ..SemaOptions::default()
+        };
+        db.set_options(a, options).unwrap();
+        assert_eq!(messages(&db, a).len(), 1);
     }
 
     #[test]
-    fn legacy_empty_source_is_ok() {
-        let db = LegacyDatabase::new();
-        let f = db.allocate_file();
-        assert_eq!(db.parse(f).syntax().to_string(), "");
-        assert!(db.diagnostics(f).is_empty());
+    fn removed_files_are_unknown_and_their_input_is_reused() {
+        let (mut db, a) = open("RETURN 1");
+        let input = db.record(a).unwrap().source;
+        db.remove_file(a).unwrap();
+        assert_eq!(db.source_of(a), Err(UnknownFileId(a)));
+        assert_eq!(db.remove_file(a), Err(UnknownFileId(a)));
+        let b = db.open_file(Path::new("b"), "RETURN 2".into(), DialectMode::default());
+        assert_ne!(a, b);
+        assert!(input == db.record(b).unwrap().source);
+        assert_eq!(&*db.source_of(b).unwrap(), "RETURN 2");
+    }
+
+    #[test]
+    fn a_snapshot_reads_from_another_thread() {
+        let (db, id) = open("RETURN 1 AS x");
+        let snapshot = db.snapshot();
+        let read = move || snapshot.plan_of(id).unwrap().unwrap().to_string();
+        let plan = std::thread::spawn(read).join().unwrap();
+        assert_eq!(plan, db.plan_of(id).unwrap().unwrap().to_string());
+    }
+
+    #[test]
+    fn no_plan_means_a_diagnostic() {
+        for source in [
+            "MATCH (n",
+            "RETURN x",
+            "MATCH (a)-[e WHERE e.x > b.y]->*(b) RETURN a",
+        ] {
+            let (db, id) = open(source);
+            assert!(db.plan_of(id).unwrap().is_err(), "{source}");
+            assert!(!messages(&db, id).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn syntax_and_semantic_errors_come_in_source_order() {
+        let (db, id) = open("RETURN x, 1 +");
+        let found = db.all_diagnostics(id).unwrap();
+        let starts = found.iter().map(|d| d.primary.range.start());
+        assert!(found.len() >= 2 && starts.is_sorted(), "{found:#?}");
     }
 }

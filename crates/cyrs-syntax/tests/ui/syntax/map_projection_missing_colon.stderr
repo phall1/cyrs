@@ -1,3 +1,0 @@
-error[E0080]: expected ':' in map projection literal item
- --> map_projection_missing_colon.cypher:25
-

@@ -1,0 +1,6 @@
+// cypher-fmt: off
+   
+  // x
+RETURN 1   
+// cypher-fmt: on
+RETURN 2   ;

@@ -13,7 +13,6 @@
 Feature: Arithmetic1 - numeric arithmetic operators and functions
 
   # ISO/IEC 39075:2024 §20.1 — additive operator in projection.
-  @covers:valueExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [1] Addition in RETURN projection
     Given an empty graph
     When executing query:
@@ -24,7 +23,6 @@ Feature: Arithmetic1 - numeric arithmetic operators and functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.1 — subtraction with parenthesized sub-expr.
-  @covers:valueExpression,parenthesizedValueExpression,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [2] Subtraction with parentheses
     Given an empty graph
     When executing query:
@@ -35,7 +33,6 @@ Feature: Arithmetic1 - numeric arithmetic operators and functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.1 — multiplicative operators.
-  @covers:valueExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [3] Multiplication and division
     Given an empty graph
     When executing query:
@@ -46,7 +43,6 @@ Feature: Arithmetic1 - numeric arithmetic operators and functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.1 — unary minus (signed expression).
-  @covers:valueExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [4] Unary minus on a property
     Given an empty graph
     When executing query:
@@ -57,7 +53,6 @@ Feature: Arithmetic1 - numeric arithmetic operators and functions
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.22 — ABS numeric value function.
-  @covers:absoluteValueExpression,numericValueFunction,valueFunction,valueExpression,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [5] ABS numeric value function
     Given an empty graph
     When executing query:
@@ -69,7 +64,6 @@ Feature: Arithmetic1 - numeric arithmetic operators and functions
 
   # ISO/IEC 39075:2024 §20.1 — mixed additive and multiplicative
   # operators in a single expression (precedence + nesting).
-  @covers:valueExpression,parenthesizedValueExpression,valueExpressionPrimary,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [6] Mixed arithmetic with precedence
     Given an empty graph
     When executing query:

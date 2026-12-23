@@ -1,0 +1,63 @@
+// lint
+MATCH (n) RETURN n
+----
+====
+// lint
+MATCH (n:A) RETURN n
+----
+====
+// lint
+MATCH (n:A), (m:B) RETURN n, m
+----
+====
+// lint
+MATCH (n:A), (m:B) WHERE n.x = m.x RETURN n, m
+----
+====
+// lint
+MATCH (n:A)-[r:R]->(m:B) RETURN n
+----
+[W6011] `r`: relationship variable `r` is bound but never used
+[W6011] `m`: node variable `m` is bound but never used
+====
+// lint
+MATCH (a:A), (b:A), (c:A), (d:A), (e:A), (f:A) WHERE a = b AND b = c AND c = d AND d = e AND e = f RETURN *
+----
+[W6015] `*`: `RETURN *` expands to 6 variables — prefer an explicit projection
+====
+// lint
+MATCH (n:A) MATCH (n:A) RETURN n
+----
+[W6012] `MATCH (n:A)`: redundant MATCH — this pattern is already matched by an earlier MATCH
+====
+// lint
+OPTIONAL MATCH (n:A) WITH n WHERE n.x > 1 RETURN n
+----
+[W6016] `n.x > 1`: this condition constrains the OPTIONAL MATCH binding `n` — it discards unmatched rows, defeating OPTIONAL
+====
+// lint
+OPTIONAL MATCH (n:A) WHERE n.x > 1 RETURN n
+----
+====
+// lint
+OPTIONAL MATCH (n:A) FILTER n IS NULL RETURN 1
+----
+====
+// lint
+MATCH (n:A) CREATE (m:B) RETURN n
+----
+====
+// lint schema
+MATCH (n)-[]->(:Movie) RETURN n
+----
+[W6013] `(n)`: node pattern `n` has no label — the pattern will scan every node
+[W6013] `-[]->`: anonymous relationship pattern has no relationship type — the pattern will scan every relationship
+====
+// lint
+MATCH (n:A) MATCH (m:B) RETURN n, m
+----
+[W6014] `MATCH (m:B)`: implicit cartesian product — this MATCH shares no variable or join predicate with an earlier MATCH
+====
+// lint
+MATCH (n:A) MATCH (m:B) WHERE n.x = m.x RETURN n, m
+----

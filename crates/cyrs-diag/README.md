@@ -1,25 +1,8 @@
 # cyrs-diag
 
-[![crates.io](https://img.shields.io/crates/v/cyrs-diag.svg)](https://crates.io/crates/cyrs-diag)
-[![docs.rs](https://img.shields.io/docsrs/cyrs-diag)](https://docs.rs/cyrs-diag)
-[![CI](https://github.com/phall1/cyrs/actions/workflows/ci.yml/badge.svg)](https://github.com/phall1/cyrs/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.94-blue)](https://github.com/phall1/cyrs/blob/main/rust-toolchain.toml)
-[![License: Apache-2.0 OR MIT](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg)](#license)
+Diagnostics with stable codes, the registry of those codes, and output as
+annotated text, JSON or LSP.
 
-Stable diagnostic codes (`E0001`..., `W6000`..., `N8000`...) and rendering
-backends (plain text, codespan, LSP) for the Cypher / GQL frontend. See
-spec 0001 §10.
+Part of [cyrs](https://github.com/phall1/cyrs), a front end for Cypher and GQL.
 
-For the full story — architecture, dependency graph, and testing bar — see
-the [repo-root README](https://github.com/phall1/cyrs#readme).
-
-## License
-
-Licensed under either of
-
-- Apache License, Version 2.0
-  ([LICENSE-APACHE](https://github.com/phall1/cyrs/blob/main/LICENSE-APACHE))
-- MIT license
-  ([LICENSE-MIT](https://github.com/phall1/cyrs/blob/main/LICENSE-MIT))
-
-at your option.
+Licensed under Apache-2.0 or MIT, as you prefer.

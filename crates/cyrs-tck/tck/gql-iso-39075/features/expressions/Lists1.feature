@@ -11,7 +11,6 @@
 Feature: Lists1 - list value constructors and list literals
 
   # ISO/IEC 39075:2024 §20.17 — list constructor by enumeration.
-  @covers:listLiteral,listValueConstructorByEnumeration,listElementList,listElement,generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [1] Integer list literal
     Given an empty graph
     When executing query:
@@ -21,7 +20,6 @@ Feature: Lists1 - list value constructors and list literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.17 — empty list literal (degenerate case).
-  @covers:listLiteral,listValueConstructorByEnumeration,generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [2] Empty list literal
     Given an empty graph
     When executing query:
@@ -31,7 +29,6 @@ Feature: Lists1 - list value constructors and list literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.17 — mixed-type list literal of expressions.
-  @covers:listLiteral,listValueConstructorByEnumeration,listElementList,listElement,characterStringLiteral,generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [3] String list literal
     Given an empty graph
     When executing query:
@@ -41,7 +38,6 @@ Feature: Lists1 - list value constructors and list literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.17 — nested list literal.
-  @covers:listLiteral,listValueConstructorByEnumeration,listElementList,listElement,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [4] Nested list literal
     Given an empty graph
     When executing query:

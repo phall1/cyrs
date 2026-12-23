@@ -1,3 +1,0 @@
-error[E0057]: expected SET item
- --> set_missing_item.cypher:13
-

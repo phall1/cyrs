@@ -1,3 +1,0 @@
-error[E0081]: expected expression for map projection value
- --> map_projection_missing_value.cypher:26
-

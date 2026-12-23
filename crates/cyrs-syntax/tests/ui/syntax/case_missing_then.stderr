@@ -1,3 +1,0 @@
-error[E0070]: expected `THEN` in CASE arm
- --> case_missing_then.cypher:90
-

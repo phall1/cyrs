@@ -2,8 +2,8 @@
 # GQL ISO/IEC 39075:2024 conformance bootstrap — cyrs cy-0hj
 #
 # Source: ISO/IEC 39075:2024 §14.10 (filter statement).  GQL provides a
-# `FILTER` clause that operates on the working table after projection,
-# distinct from `WHERE` which operates pre-projection.  openCypher has no
+# `FILTER` clause that operates on the working table at any
+# point, distinct from `WHERE` which belongs to a pattern.  openCypher has no
 # direct analogue — `WITH ... WHERE` is the closest paraphrase.
 #
 
@@ -11,20 +11,19 @@
 
 Feature: Filter1 - FILTER clause (GQL-distinct)
 
-  # ISO/IEC 39075:2024 §14.10 — post-projection FILTER.
-  @covers:filterStatement,simpleMatchStatement,matchStatement,returnStatement
-  Scenario: [1] FILTER after RETURN-style projection
+  # ISO/IEC 39075:2024 §14.10 — FILTER over the working table.
+  Scenario: [1] FILTER after LET
     Given an empty graph
     When executing query:
       """
       MATCH (n:Person)
-      RETURN n.name AS name, n.age AS age
+      LET age = n.age
       FILTER age > 18
+      RETURN n.name AS name, age
       """
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.10 — FILTER chained after WITH.
-  @covers:filterStatement,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [2] FILTER after WITH alias
     Given an empty graph
     When executing query:

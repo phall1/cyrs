@@ -9,7 +9,7 @@ repository   = { workspace = true }
 readme       = "README.md"
 categories   = { workspace = true }
 keywords     = { workspace = true }
-description  = "Stable C ABI over the Cypher / GQL frontend (cyrs-lang-services + cyrs-db + cyrs-diag + cyrs-fmt).  Produces a cdylib + staticlib + cbindgen-generated header; spec 0004 §5."
+description  = "C interface to the Cypher and GQL front end: JSON requests in, JSON responses out."
 publish      = true
 
 # Produce both a dynamic library (for dlopen / JNI / cgo-link consumers)
@@ -18,23 +18,8 @@ publish      = true
 name = "cyrs_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
-[features]
-# `inject-panic` exposes a test-only export that deliberately panics when
-# called.  Used by `tests/panic_safety.rs` to exercise the catch_unwind
-# boundary (spec 0004 §5.3).  Off by default so it does not ship in
-# release artifacts.
-inject-panic = []
-
 [dependencies]
-cyrs-db            = { workspace = true }
-cyrs-diag          = { workspace = true }
-cyrs-fmt           = { workspace = true }
-cyrs-lang-services = { workspace = true }
-# cyrs-syntax is reachable transitively via cyrs-lang-services, but
-# the FFI boundary converts JS / foreign u32 offsets into `TextSize` at
-# the edge (mirrors cy-u6r's cyrs-wasm pattern).  Direct dep keeps
-# the conversion explicit at the call site.
-cyrs-syntax        = { workspace = true }
+cyrs-agent = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

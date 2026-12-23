@@ -18,6 +18,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::io::IsTerminal;
+
 use codespan_reporting::diagnostic::{
     Diagnostic as CrDiagnostic, Label as CrLabel, LabelStyle, Severity as CrSeverity,
 };
@@ -63,7 +65,7 @@ pub fn render_text_string(source_name: &str, source: &str, diag: &Diagnostic) ->
     String::from_utf8(buf.into_inner()).expect("codespan-reporting output is utf8")
 }
 
-/// Render a diagnostic to the process stderr with colour auto-detected.
+/// Render a diagnostic to the process stderr, in colour on a terminal.
 ///
 /// # Errors
 /// Forwards any error produced while writing to stderr.
@@ -72,7 +74,13 @@ pub fn render_text_stderr(
     source: &str,
     diag: &Diagnostic,
 ) -> Result<(), FilesError> {
-    let mut out = StandardStream::stderr(ColorChoice::Auto);
+    // `Auto` looks at the environment, not at where the output goes.
+    let choice = if std::io::stderr().is_terminal() {
+        ColorChoice::Auto
+    } else {
+        ColorChoice::Never
+    };
+    let mut out = StandardStream::stderr(choice);
     render_text(&mut out, source_name, source, diag)
 }
 

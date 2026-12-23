@@ -1,0 +1,79 @@
+label = [{ name = "A" }, { name = "B" }]
+-- new
+label = [{ name = "B" }, { name = "C" }]
+----
+add label C: added label `C`
+remove label A: removed label `A`
+breaking label A: removed label `A`
+====
+[[label]]
+name = "P"
+properties = [{ name = "gone", type = "DATE" }, { name = "relaxed", type = "LIST<FLOAT>", required = true }, { name = "tightened", type = "DATETIME" }, { name = "same", type = "MAP" }, { name = "typed", type = "POINT" }]
+-- new
+[[label]]
+name = "P"
+properties = [{ name = "relaxed", type = "LIST<FLOAT>" }, { name = "tightened", type = "DATETIME", required = true }, { name = "same", type = "MAP" }, { name = "typed", type = "LIST<BOOLEAN>" }, { name = "optional", type = "STRING" }, { name = "required", type = "STRING", required = true }]
+----
+add label_property P.optional: property `P.optional` added as optional
+add label_property P.relaxed: property `P.relaxed` relaxed from required to optional
+remove label_property P.gone: property `P.gone` removed
+breaking label_property P.gone: property `P.gone` removed
+breaking label_property P.required: property `P.required` added as required (existing instances may violate the invariant)
+breaking label_property P.tightened: property `P.tightened` tightened from optional to required
+breaking label_property P.typed: property `P.typed` type changed from `POINT` to `LIST<BOOLEAN>`
+====
+label = [{ name = "A" }, { name = "B" }]
+[[rel_type]]
+name = "GONE"
+[[rel_type]]
+name = "R"
+start_labels = ["A"]
+end_labels = ["A", "B"]
+properties = [{ name = "x", type = "INTEGER" }]
+-- new
+label = [{ name = "A" }, { name = "B" }]
+[[rel_type]]
+name = "NEW"
+[[rel_type]]
+name = "R"
+start_labels = ["B"]
+end_labels = ["A"]
+properties = [{ name = "x", type = "FLOAT" }]
+----
+add rel_type NEW: added relationship type `NEW`
+add rel_type_endpoints R.start_labels: relationship `R` start_labels gained `B`
+remove rel_type GONE: removed relationship type `GONE`
+breaking rel_type GONE: removed relationship type `GONE`
+breaking rel_type_endpoints R.end_labels: relationship `R` end_labels lost `B`
+breaking rel_type_endpoints R.start_labels: relationship `R` start_labels lost `A`
+breaking rel_type_property R.x: property `R.x` type changed from `INTEGER` to `FLOAT`
+====
+label = [{ name = "A" }]
+[[rel_type]]
+name = "NARROWER"
+[[rel_type]]
+name = "WIDER"
+start_labels = ["A"]
+-- new
+label = [{ name = "A" }]
+[[rel_type]]
+name = "NARROWER"
+start_labels = ["A"]
+[[rel_type]]
+name = "WIDER"
+----
+add rel_type_endpoints WIDER.start_labels: relationship `WIDER` start_labels now allows every label
+breaking rel_type_endpoints NARROWER.start_labels: relationship `NARROWER` start_labels no longer allows every label
+====
+parameter = [{ name = "gone", type = "STRING" }, { name = "gains", type = "INTEGER" }, { name = "loses", type = "INTEGER", default = 1 }, { name = "changes", type = "INTEGER", default = 1 }, { name = "typed", type = "INTEGER" }]
+-- new
+parameter = [{ name = "gains", type = "INTEGER", default = 1 }, { name = "loses", type = "INTEGER" }, { name = "changes", type = "INTEGER", default = 2 }, { name = "typed", type = "STRING" }, { name = "new", type = "STRING" }, { name = "new_with", type = "STRING", default = "x" }]
+----
+add parameter $new: parameter `$new` added
+add parameter $new_with: parameter `$new_with` added with a default
+add parameter_default $changes: parameter `$changes` default changed from `1` to `2`
+add parameter_default $gains: parameter `$gains` gained a default value of `1`
+remove parameter $gone: parameter `$gone` removed
+breaking parameter $gone: parameter `$gone` removed (was `STRING`)
+breaking parameter_default $loses: parameter `$loses` lost its default value (was `1`)
+breaking parameter_type $typed: parameter `$typed` type changed from `INTEGER` to `STRING`

@@ -9,7 +9,7 @@ repository   = { workspace = true }
 readme       = "README.md"
 categories   = { workspace = true }
 keywords     = { workspace = true }
-description  = "Python (PyO3) bindings for the Cypher / GQL frontend (cyrs-lang-services + cyrs-db + cyrs-diag + cyrs-fmt).  Packaged as a maturin-built abi3 wheel; spec 0004 §6."
+description  = "Python bindings for the Cypher and GQL front end, built as an abi3 wheel by maturin (spec 0004 §6)."
 publish      = false
 
 # `cdylib` is required by PyO3's `extension-module` feature — the wheel
@@ -19,19 +19,7 @@ name = "cyrs_py"
 crate-type = ["cdylib"]
 
 [dependencies]
-cyrs-db            = { workspace = true }
-cyrs-diag          = { workspace = true }
-cyrs-fmt           = { workspace = true }
-cyrs-lang-services = { workspace = true }
-# cyrs-syntax is reachable transitively via cyrs-lang-services, but
-# the Python boundary converts Python `int` offsets into `TextSize` at
-# the edge (mirrors cy-u6r / cy-dh6's cyrs-wasm / cyrs-ffi pattern).
-# Direct dep keeps the conversion explicit at the call site.
-cyrs-syntax        = { workspace = true }
-# Spec 0001 §7 schema provider trait — `schema_set(toml)` delegates to
-# `cyrs_schema::file::load_from_toml_str` so callers share the exact
-# parser the CLI / agent use.
-cyrs-schema        = { workspace = true }
+cyrs-agent = { workspace = true }
 
 # PyO3 with the `extension-module` + `abi3-py310` features.
 #

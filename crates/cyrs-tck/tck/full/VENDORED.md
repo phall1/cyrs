@@ -1,10 +1,7 @@
 # Vendored openCypher TCK — Pin Record
 
-This directory contains a vendored copy of the openCypher Technology
-Compatibility Kit (TCK).  It is the upstream corpus the `cyrs-tck`
-`full-tck` Cargo feature runs against.
-
-See spec 0001 §17.5 and bead cy-p5q (cy-7s6.9) for the reasoning.
+The openCypher Technology Compatibility Kit, which `tests/opencypher.rs` runs
+(spec 0001 §17.5).
 
 ## Upstream source
 
@@ -28,13 +25,6 @@ See spec 0001 §17.5 and bead cy-p5q (cy-7s6.9) for the reasoning.
 
 - 220 Gherkin `.feature` files, 1339 scenarios, ~1.9 MB uncompressed.
 
-## Vendoring method
-
-**Direct vendoring** (not a `git submodule`).  The corpus totals ~1.9 MB,
-well under the 50 MB threshold in the bead brief, and direct vendoring
-keeps `cargo test -p cyrs-tck --features full-tck` working without a
-submodule init step (relevant to CI sandboxing, spec §17).
-
 ## License
 
 The openCypher TCK is distributed under the Apache License 2.0, which is
@@ -56,9 +46,7 @@ To refresh against a newer upstream release:
    `full/index.adoc` with the upstream `tck/*` equivalents.
 3. Re-copy `LICENSE` and `NOTICE` from the upstream repo root.
 4. Update the "Pinned revision" line above.
-5. Re-run `cargo xtask tck-baseline` to regenerate
-   `../full-baseline.md` with the new pass-rate snapshot.
-6. Commit everything together.
+5. Run `cargo test -p cyrs-tck` and commit everything together.
 
 Do **not** edit vendored feature files in place; file upstream PRs
 instead.

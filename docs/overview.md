@@ -1,124 +1,56 @@
 # Overview
 
-cyrs is a **compiler front-end** for Cypher and GQL — the parts of a
-query-language toolchain that come *before* execution: lex, parse,
-resolve names, type-check, lint, format, and lower the query into a
-logical plan. Execution against storage is delegated to the consumer.
+cyrs is what comes before a query runs: text goes in, and diagnostics,
+formatted text, editor features and a logical plan come out.
 
-The shape mirrors a traditional language compiler (rustc, clang, swiftc):
-source text moves through progressively richer intermediate
-representations, each layer adding information and discarding text-level
-noise. A database author embeds the layers it needs and ignores the rest.
-
-## Pipeline
-
-```
-  Cypher / GQL source text
-        │
-        ▼
-  cyrs-syntax        lexer + recovering parser → lossless CST
-        │
-        ▼
-  cyrs-ast           typed wrappers over the CST
-        │
-        ▼
-  cyrs-hir           lowered HIR + name resolution + scope graph
-        │
-        ▼
-  cyrs-sema          type system, schema-aware analysis, lints
-        │
-        ▼
-  cyrs-plan          logical read / write plan IR
-        │
-        ▼
-  consumer           executes the plan against its own storage
+```text
+text ── cyrs-syntax ──► tree ── cyrs-hir ──► program ── cyrs-plan ──► plan
+                         │                      │
+                      cyrs-fmt              cyrs-sema ──► diagnostics
 ```
 
-Each arrow is a one-way data transformation. The full crate graph and
-allowed-edges list is normative in
-[`specs/0001-cypher-frontend.md`](./specs/0001-cypher-frontend.md) §3.
+| Layer | Crate | In short |
+| --- | --- | --- |
+| Tree | [`cyrs-syntax`](../crates/cyrs-syntax) | Every byte of the text in a tree, also if it is wrong. An error costs the clause it is in, not the rest. |
+| Program | [`cyrs-hir`](../crates/cyrs-hir) | What the query says, without spelling: names resolved, scopes known, one way to say each thing. |
+| Checks | [`cyrs-sema`](../crates/cyrs-sema) | Names, types, grouping, dialect, and with a [schema](../crates/cyrs-schema) also labels, properties and functions. |
+| Plan | [`cyrs-plan`](../crates/cyrs-plan) | Operators that a database runs or turns into its own. |
+| Format | [`cyrs-fmt`](../crates/cyrs-fmt) | The same query, laid out. |
 
-## What each layer is for
+Around these:
 
-Each layer has its own concept page; the summaries below are the
-30-second version.
+- [`cyrs-db`](../crates/cyrs-db) keeps many files and recomputes only what a
+  change affects.
+- [`cyrs-lang-services`](../crates/cyrs-lang-services) has completion, hover,
+  rename and the like. The language server ([`cyrs-lsp`](../crates/cyrs-lsp)),
+  the agent protocol ([`cyrs-agent`](../crates/cyrs-agent)) and the command
+  line ([`cyrs-cli`](../crates/cyrs-cli)) only translate to and from it, and
+  the C, WebAssembly and Python interfaces wrap the agent protocol.
+- [`cyrs-diag`](../crates/cyrs-diag) defines the [codes](./diagnostics.md) and
+  prints diagnostics; [`cyrs-project`](../crates/cyrs-project) reads
+  manifests.
+- [`cyrs-lang`](../crates/cyrs-lang) is all of it as one dependency.
 
-- **[`syntax`](./concepts/syntax.md)** — the lossless tree. Every byte of
-  the source survives, including whitespace and comments. Bad tokens
-  produce error nodes rather than cascading failures. Reach for it when
-  the source text matters (editors, refactors, format-on-save).
-- **[`hir`](./concepts/hir.md)** — names resolved, scopes built. Each
-  variable knows where it was bound; `WITH`, `UNWIND`, and aggregations
-  produce scope edges. Reach for it when you want to reason about a
-  query semantically without paying for full type-checking.
-- **[`sema`](./concepts/sema.md)** — schema-aware type system and
-  analysis. Type errors, undefined labels, lint warnings, fix hints.
-  Reach for it when you need diagnostics or static guarantees against a
-  schema.
-- **[`plan`](./concepts/plan.md)** — logical plan IR for execution.
-  Operator trees (scans, joins, projections, writes) that a downstream
-  database turns into a physical plan. Reach for it when you are
-  building a database.
-- **[`services`](./concepts/services.md)** — `cyrs-db` (Salsa-backed
-  incremental analysis), `cyrs-lsp` (language server), `cyrs-agent`
-  (JSON-over-stdio). Shared engine layer that batches everything above
-  into IDE-ready and agent-ready surfaces.
+Which crate may depend on which is listed in [`AGENTS.md`](../AGENTS.md).
 
-## Glossary
+## Dialects
 
-Compiler terms used throughout the docs and the code:
+There is one grammar for GQL and Cypher together. `GqlAligned`, the default,
+accepts all of it. `OpenCypherV9` reports whatever openCypher 9 does not have.
+The dialect decides what is accepted, never what it means. In particular `--`
+is an edge where one can follow, and elsewhere a comment, in both.
 
-| Term | Plain-words gloss |
-| ---- | ----------------- |
-| **CST** | Concrete Syntax Tree — every character of the source, including whitespace and trivia. |
-| **AST** | Abstract Syntax Tree — typed wrappers over the CST that strip layout but preserve structure. |
-| **HIR** | High-level Intermediate Representation — after name resolution and desugaring; closer to meaning than to text. |
-| **Sema** | Semantic analysis — type checking, schema validation, diagnostics. |
-| **Plan IR** | Logical operator tree (the plan a database turns into a physical execution plan). |
-| **TCK** | Technology Compatibility Kit — the upstream openCypher conformance test suite; analogously the bootstrap corpus for GQL. |
-| **Lossless / round-trip** | "Lossless" means no input bytes are dropped; "round-trip" means the output can be re-parsed and yields the same tree. |
-| **Recovering parser** | A parser that synthesises error nodes on bad input and keeps going, so one typo does not blank the whole tree. |
-| **Schema-aware** | Behaviour conditioned on a schema description (labels, types, properties) supplied by the embedder via the `SchemaProvider` trait. |
+## Invariants
 
-## Dialect routing
+- The tree is lossless: printing it gives back the text.
+- Nothing panics on any input, and time and memory grow linearly with it.
+- A query without errors has a plan. A construct that has no plan is an error,
+  never ignored.
+- The same input gives the same output, byte for byte.
 
-The parser emits the same CST for Cypher and GQL. Dialect selection
-happens at the analysis layer through the
-[`DialectMode`](../crates/cyrs-db/src/lib.rs) selector, which gates
-GQL-only and Cypher-only constructs behind `E4xxx` diagnostics. The
-mapping table lives at
-[`crates/cyrs-sema/src/dialect.rs`](../crates/cyrs-sema/src/dialect.rs).
+## Not here
 
-## Diagnostic codes
-
-Diagnostics carry stable codes that never change meaning once assigned:
-
-- `E0xxx` — parse errors
-- `E1xxx` … `E3xxx` — semantic and schema errors
-- `E4xxx` — dialect gating
-- `W6xxx` — lints (warning severity, opt-in)
-- `N8xxx` — notes and fix hints
-
-Full registry: [`specs/0001-cypher-frontend.md`](./specs/0001-cypher-frontend.md) §10.
-
-## Non-goals
-
-cyrs is deliberately narrow. The following live outside the workspace by
-design (spec 0001 §1.3, §9.3):
-
-- **No execution engine, runtime, or storage.** The plan IR is the
-  hand-off boundary.
-- **No domain concepts.** The workspace contains no application
-  vocabulary; CI greps to enforce this.
-- **No overlay crate host.** Domain extensions plug in via the
-  `SchemaProvider` trait and live in the consumer's repository.
-- **No `Neo4jCurrent`-specific surface.** No APOC, `EXISTS {}`
-  subqueries, `CALL { … }`, `LOAD CSV`, `SHOW`, or `CYPHER` prefixes.
-
-## Where to go next
-
-- Choosing a layer to depend on: [`integration-depth.md`](./integration-depth.md).
-- Conformance numbers and what they mean: [`coverage.md`](./coverage.md).
-- Lint catalogue: [`lints.md`](./lints.md).
-- Crate-by-crate index: [`crates.md`](./crates.md).
-- Normative architecture: [`specs/0001-cypher-frontend.md`](./specs/0001-cypher-frontend.md).
+No execution, storage or cost model. Nothing about a particular domain:
+extensions implement [`SchemaProvider`](../crates/cyrs-schema) in their own
+repository. No Neo4j extensions beyond openCypher 9 and GQL, such as
+`LOAD CSV`, `SHOW` or APOC.

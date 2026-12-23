@@ -16,15 +16,11 @@ name = "cyrs_hir"
 
 [dependencies]
 cyrs-syntax = { workspace = true }
-cyrs-ast    = { workspace = true }
-smol_str      = { workspace = true }
-indexmap      = { workspace = true }
+smol_str    = { workspace = true }
+serde       = { workspace = true, optional = true }
 
-[dev-dependencies]
-insta      = { workspace = true }
-proptest   = { workspace = true }
-rowan      = { workspace = true }
-cyrs-fmt = { workspace = true }
+[features]
+serde = ["dep:serde", "smol_str/serde"]
 
 [package.metadata.docs.rs]
 all-features = true

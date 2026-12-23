@@ -1,3 +1,0 @@
-error[E0099]: expected BY after GROUP
- --> group_by_missing_by.cypher:302
-

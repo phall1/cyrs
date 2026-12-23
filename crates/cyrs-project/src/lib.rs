@@ -34,7 +34,6 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![doc(html_root_url = "https://docs.rs/cyrs-project/0.0.1")]
 
 mod error;
 mod lint;

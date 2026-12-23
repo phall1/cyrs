@@ -1,3 +1,0 @@
-error[E0056]: expected pattern after MERGE
- --> merge_missing_pattern.cypher:6
-

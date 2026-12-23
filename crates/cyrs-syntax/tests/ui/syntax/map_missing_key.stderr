@@ -1,3 +1,0 @@
-error[E0049]: expected key in map literal
- --> map_missing_key.cypher:8
-

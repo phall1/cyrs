@@ -19,12 +19,16 @@ macro_rules! syntax_kinds {
 
         impl SyntaxKind {
             /// Decode a raw kind; `None` for values that are not assigned.
+            #[inline]
             #[must_use]
             pub const fn from_u16(raw: u16) -> Option<Self> {
-                Some(match raw {
-                    $($raw => Self::$name,)*
-                    _ => return None,
-                })
+                // Asked for every node and token visited: a table beats a `match`.
+                static TABLE: [Option<SyntaxKind>; 1024] = {
+                    let mut table = [None; 1024];
+                    $(table[$raw] = Some(SyntaxKind::$name);)*
+                    table
+                };
+                if raw < 1024 { TABLE[raw as usize] } else { None }
             }
 
             #[cfg(test)]
@@ -46,8 +50,6 @@ syntax_kinds! {
     FLOAT_LITERAL = 19,
     STRING_LITERAL = 20,
     PARAM = 21,
-    BOOL_LITERAL = 22,
-    NULL_LITERAL = 23,
     SUBST_PARAM = 24,
     BYTE_STRING_LITERAL = 25,
 
@@ -412,7 +414,6 @@ syntax_kinds! {
     ENDPOINT_PREDICATE = 461,
     NORMALIZED_PREDICATE = 462,
     WHEN_OPERAND = 463,
-    TRIM_ARGS = 464,
     DURATION_QUALIFIER = 465,
     LIST_TYPE = 466,
     UNION_TYPE = 467,
@@ -509,7 +510,7 @@ pub const KEYWORDS: &[(&str, SyntaxKind, KeywordClass)] = &[
     ("UNWIND", SyntaxKind::UNWIND_KW, Soft),
     ("CALL", SyntaxKind::CALL_KW, Reserved),
     ("YIELD", SyntaxKind::YIELD_KW, Reserved),
-    ("ON", SyntaxKind::ON_KW, Soft),
+    ("ON", SyntaxKind::ON_KW, Gql),
     ("AS", SyntaxKind::AS_KW, Reserved),
     ("AND", SyntaxKind::AND_KW, Reserved),
     ("OR", SyntaxKind::OR_KW, Reserved),
@@ -713,6 +714,38 @@ const fn keyword_hash(word: &[u8]) -> usize {
         i += 1;
     }
     ((hash ^ (hash >> 15)) as usize) % SLOTS
+}
+
+/// Words that GQL reserves without this grammar giving them a meaning: names
+/// of functions and types, and those kept for later editions. Sorted.
+const RESERVED_NAMES: &str = "\
+ABS ABSTRACT ACOS AGGREGATE AGGREGATES ALL_DIFFERENT ALTER ASIN ATAN AVG \
+BIGINT BINARY BOOL BOOLEAN BTRIM BYTES BYTE_LENGTH CARDINALITY CATALOG \
+CEIL CEILING CHAR CHARACTER_LENGTH CHAR_LENGTH CLEAR CLONE COALESCE \
+COLLECT_LIST CONSTRAINT COS COSH COT CURRENT_DATE CURRENT_ROLE \
+CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DATA DEC DECIMAL DEGREES \
+DIRECTORY DRYRUN ELEMENT_ID EXACT EXISTING EXP FLOAT FLOAT128 FLOAT16 \
+FLOAT256 FLOAT32 FLOAT64 FLOOR FUNCTION GQLSTATUS GRANT HOUR INFINITY \
+INSTANT INT INT128 INT16 INT256 INT32 INT64 INT8 INTEGER128 INTEGER16 \
+INTEGER256 INTEGER32 INTEGER64 INTEGER8 INTERVAL LEFT LN LOCAL_DATETIME \
+LOCAL_TIME LOCAL_TIMESTAMP LOG LOG10 LOWER LTRIM MAX MIN MINUTE NORMALIZE \
+NULLIF NUMBER NUMERIC OCTET_LENGTH OPEN PARTITION PATH_LENGTH \
+PERCENTILE_CONT PERCENTILE_DISC POWER PROCEDURE PRODUCT PROJECT \
+PROPERTY_EXISTS QUERY RADIANS REAL RECORDS REFERENCE RENAME REVOKE RIGHT \
+RTRIM SAME SESSION_USER SIN SINH SIZE SMALLINT SQRT STDDEV_POP STDDEV_SAMP \
+STRING SUBSTRING SUM SYSTEM_USER TAN TANH TEMPORAL UBIGINT UINT UINT128 \
+UINT16 UINT256 UINT32 UINT64 UINT8 UNIQUE UNIT UPPER USMALLINT VALUES \
+VARBINARY VARCHAR ZONED_DATETIME ZONED_TIME";
+
+/// Whether GQL reserves a word, so that a name must be quoted (GQL §21.3).
+#[must_use]
+pub fn is_gql_reserved(word: &str) -> bool {
+    match keyword(word) {
+        Some((_, class)) => class != Soft,
+        None => RESERVED_NAMES
+            .split(' ')
+            .any(|name| name.eq_ignore_ascii_case(word)),
+    }
 }
 
 /// Look a word up case-insensitively.

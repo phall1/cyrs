@@ -14,7 +14,6 @@
 Feature: GroupBy1 - GQL GROUP BY in RETURN trailer
 
   # ISO/IEC 39075:2024 §14.13.3 — single grouping key.
-  @covers:groupByClause,groupingElementList,groupingElement,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias,simpleMatchStatement,matchStatement
   Scenario: [1] RETURN ... GROUP BY single key
     Given an empty graph
     When executing query:
@@ -26,7 +25,6 @@ Feature: GroupBy1 - GQL GROUP BY in RETURN trailer
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.13.3 — multiple grouping keys, comma-separated.
-  @covers:groupByClause,groupingElementList,groupingElement,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias,simpleMatchStatement,matchStatement
   Scenario: [2] RETURN ... GROUP BY multiple keys
     Given an empty graph
     When executing query:
@@ -41,7 +39,6 @@ Feature: GroupBy1 - GQL GROUP BY in RETURN trailer
   # rest of the return-body trailer (`groupByClause` precedes
   # `orderByClause` and `limitClause` per the returnStatementBody
   # production).
-  @covers:groupByClause,groupingElementList,groupingElement,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias,orderByClause,sortSpecification,limitClause,simpleMatchStatement,matchStatement
   Scenario: [3] RETURN ... GROUP BY composed with ORDER BY and LIMIT
     Given an empty graph
     When executing query:
@@ -56,7 +53,6 @@ Feature: GroupBy1 - GQL GROUP BY in RETURN trailer
 
   # ISO/IEC 39075:2024 §14.13.3 — grouping element may be any value
   # expression, not just a bare alias reference.
-  @covers:groupByClause,groupingElementList,groupingElement,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias,simpleMatchStatement,matchStatement
   Scenario: [4] RETURN ... GROUP BY expression
     Given an empty graph
     When executing query:

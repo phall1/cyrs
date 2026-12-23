@@ -12,21 +12,5 @@ publish      = false
 [lib]
 name = "cyrs_testkit"
 
-[dependencies]
-cyrs-syntax = { workspace = true }
-cyrs-ast    = { workspace = true }
-cyrs-hir    = { workspace = true }
-cyrs-sema   = { workspace = true }
-cyrs-schema = { workspace = true }
-cyrs-diag   = { workspace = true }
-cyrs-plan   = { workspace = true }
-cyrs-fmt    = { workspace = true }
-cyrs-db     = { workspace = true }
-insta         = { workspace = true }
-tempfile      = { workspace = true }
-serde         = { workspace = true }
-serde_json    = { workspace = true }
-smol_str      = { workspace = true }
-
 [lints]
 workspace = true

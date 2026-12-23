@@ -1,0 +1,127 @@
+// definition
+MATCH (n) WITH n AS m RETURN m‸
+----
+`m` 20..21
+====
+// definition
+MATCH (n) WITH n AS m RETURN ‸m
+----
+`m` 20..21
+====
+// definition
+MATCH (n) RETU‸RN n
+----
+====
+// definition
+MATCH (n:Per‸son) RETURN n
+----
+====
+// references
+MATCH (n‸)-->(m) WITH n, m.x AS x WHERE n.x > x RETURN n
+----
+`n` 7..8
+`n` 21..22
+`n` 39..40
+`n` 54..55
+====
+// references
+MATCH (n) RETURN n.x AS n UNION MATCH (‸n) RETURN n
+----
+`n` 39..40
+`n` 49..50
+====
+// references
+MATCH (x) WHERE all(‸x IN [1] WHERE x > 0) RETURN x
+----
+`x` 20..21
+`x` 35..36
+====
+// references
+MATCH (n:Per‸son)-[:Person]->(m:!Person|Robot) WHERE m IS Person SET m:Person RETURN $Person
+----
+`Person` 9..15
+`Person` 32..38
+`Person` 70..76
+====
+// references
+MATCH (a)-[e:KNO‸WS]->(b)-/KNOWS*/->(c) WHERE e:KNOWS RETURN KNOWS
+----
+`KNOWS` 13..18
+`KNOWS` 26..31
+`KNOWS` 47..52
+====
+// references
+MATCH (n {id: $i‸d}) RETURN $id, $`id`, $other
+----
+`$id` 14..17
+`$id` 27..30
+`$`id`` 32..37
+====
+// references
+MATCH (`a b`)‸ RETURN `a b`
+----
+====
+// references
+MATCH (n)  ‸  RETURN n
+----
+====
+// references
+MATCH (n‸:) RETURN n
+----
+`n` 7..8
+`n` 18..19
+====
+// rename m
+MATCH (‸n) WITH n WHERE n.n = 1 RETURN n AS y
+----
+MATCH (m) WITH m WHERE m.n = 1 RETURN m AS y
+====
+// rename m
+MATCH (n) RETURN n.x AS x UNION MATCH (‸n) RETURN n.x AS x
+----
+MATCH (n) RETURN n.x AS x UNION MATCH (m) RETURN m.x AS x
+====
+// rename m
+MATCH (n)-->(m) RETURN ‸n
+----
+error: another variable in the same scope has this name
+====
+// rename `m-m`
+MATCH (n) RETURN ‸n
+----
+MATCH (`m-m`) RETURN `m-m`
+====
+// rename 1m
+MATCH (n) RETURN ‸n
+----
+error: the new name is not a valid name; quote it with backticks
+====
+// rename MATCH
+MATCH (n) RETURN ‸n
+----
+error: the new name is not a valid name; quote it with backticks
+====
+// rename count
+MATCH (n) RETURN ‸n
+----
+MATCH (count) RETURN count
+====
+// rename new
+MATCH (n {id: $i‸d}) RETURN $id
+----
+MATCH (n {id: $new}) RETURN $new
+====
+// rename new
+MATCH (n:Per‸son) RETURN n
+----
+error: only variables and parameters can be renamed
+====
+// symbols schema
+MATCH (n:Person:Cat)-[:LIKES]->() RETURN $a, $a, n
+----
+Label Cat 1
+Label Person 1
+Label Robot 0
+RelationshipType KNOWS 0
+RelationshipType LIKES 1
+Parameter a 2

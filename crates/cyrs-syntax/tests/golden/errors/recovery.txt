@@ -1,0 +1,705 @@
+RETURN CASE WHEN 1 = 1 THEN 'yes' ELSE 'no'
+----
+[E0071] 1:44 expected `END` to close CASE expression
+====
+RETURN CASE WHEN 1 = 1 'yes' ELSE 'no' END
+----
+[E0070] 1:24 expected `THEN` in CASE arm
+====
+CREATE GRAPH g { (Foo :Bar Baz) }
+----
+[E0011] 1:28 expected `)` to close graph-type element; a name comes before any `:Label`
+====
+CREATE GRAPH g { (Foo :) }
+----
+[E0016] 1:24 expected label after `:`
+====
+CREATE GRAPH g { City :City }
+----
+[E0009] 1:18 expected `(` to start a graph-type element
+====
+CREATE GRAPH g { (Foo Bar) }
+----
+[E0011] 1:23 expected `)` to close graph-type element; a name comes before any `:Label`
+====
+CREATE RETURN 1
+----
+[E0055] 1:8 expected pattern after CREATE
+====
+MATCH (n) DELETE
+----
+[E0059] 1:17 expected expression after DELETE
+====
+MATCH (n) DETACH n
+----
+[E0060] 1:18 expected DELETE after DETACH
+====
+RETURN EXISTS { MATCH (a) RETURN a
+----
+[E0107] 1:35 expected '}' to close EXISTS { ... }
+====
+RETURN EXISTS((a)-->(b)
+----
+[E0072] 1:24 expected ')' to close EXISTS ( ... )
+====
+RETURN 1
+FILTER ;
+----
+[E0084] 2:8 expected expression after FILTER
+====
+MATCH (n:Person)
+RETURN n.age AS a GROUP a
+----
+[E0099] 2:25 expected BY after GROUP
+====
+MATCH (n:Person)
+RETURN n.age AS a GROUP BY
+----
+[E0100] 2:27 expected expression in GROUP BY
+====
+INSERT RETURN 1
+----
+[E0083] 1:8 expected pattern after INSERT
+====
+MATCH (n) WHERE n.age IS TYPED RETURN n
+----
+[E0088] 1:32 expected type name after `IS [NOT] TYPED`
+====
+MATCH (n:!&B) RETURN n
+----
+[E0101] 1:11 expected label expression after '!'
+====
+MATCH (n:A&) RETURN n
+----
+[E0103] 1:12 expected label expression (label name, '%', '!', or '(')
+====
+MATCH (n:(A&B RETURN n
+----
+[E0102] 1:15 expected ')' to close label expression
+====
+RETURN [,1]
+----
+[E0047] 1:9 expected expression in list literal
+====
+RETURN [1, 2, 3
+----
+[E0048] 1:16 expected ']' to close list literal
+====
+RETURN {a 1}
+----
+[E0050] 1:11 expected ':' in map entry
+====
+RETURN {:1}
+----
+[E0049] 1:9 expected key in map literal
+====
+RETURN {a:}
+----
+[E0051] 1:11 expected expression for map value
+====
+MATCH (n) RETURN n { . , .age }
+----
+[E0079] 1:24 expected property name or '*' after '.' in map projection item
+====
+MATCH (n) RETURN n { age 30 }
+----
+[E0080] 1:26 expected ':' in map projection literal item
+====
+MATCH (n) RETURN n { age: }
+----
+[E0081] 1:27 expected expression for map projection value
+====
+MATCH (n) RETURN n { 42 }
+----
+[E0082] 1:22 expected `.name`, `key: expr`, `.*`, or `*` in map projection
+====
+MATCH (n) RETURN n { .name
+----
+[E0078] 1:27 expected '}' to close map projection
+====
+RETURN {a:1
+----
+[E0052] 1:12 expected '}' to close map literal
+====
+MATCH DIFFERENT ELEMENTS (a) RETURN a
+----
+[E0090] 1:17 expected EDGES after DIFFERENT
+====
+MERGE RETURN 1
+----
+[E0056] 1:7 expected pattern after MERGE
+====
+MERGE (n) ON RETURN 1
+----
+[E0061] 1:14 expected CREATE or MATCH after ON in MERGE action
+====
+MATCH (n) RETURN
+----
+[E0036] 1:17 expected expression in RETURN item
+====
+MATCH p (a)-[]->(b) RETURN p
+----
+[E0009] 1:7 expected '(' to start a node pattern
+====
+MATCH (n:Person)
+RETURN n OFFSET
+----
+[E0105] 2:16 expected expression after OFFSET
+====
+MATCH (n:Person)
+RETURN n.age AS a
+ORDER BY a NULLS
+----
+[E0104] 3:17 expected FIRST or LAST after NULLS
+====
+MATCH (a)
+RETURN [(a)-->(b) WHERE b.x > 1]
+----
+[E0106] 2:32 expected `|` and a projection in pattern comprehension
+====
+MATCH (n) REMOVE RETURN 1
+----
+[E0058] 1:18 expected REMOVE item
+====
+MATCH (n) RETURN n EXCLUDE
+----
+[E0086] 1:27 expected identifier after EXCLUDE
+====
+MATCH (n) SET
+----
+[E0057] 1:14 expected SET item
+====
+MATCH p = shortestPath((a)-[:KNOWS*]->(b) RETURN p
+----
+[E0077] 1:43 expected ')' to close `shortestPath` / `allShortestPaths`
+====
+RETURN x ::
+----
+[E0089] 1:12 expected type name after `::`
+====
+UNWIND [1, 2, 3] x RETURN x
+----
+[E0054] 1:18 expected AS after UNWIND expression
+====
+UNWIND AS x RETURN x
+----
+[E0053] 1:8 expected expression after UNWIND
+====
+MATCH (n) WITH WHERE n.age > 10 RETURN n
+----
+[E0036] 1:16 expected expression in RETURN item
+====
+RETURN [x IN xs WHERE x > 1
+----
+[E0069] 1:28 expected `|` or `]` in list comprehension
+====
+RETURN ANY(x IN xs WHERE
+----
+[E0043] 1:25 expected predicate expression after WHERE in list predicate
+====
+MATCH (n RETURN n
+----
+[E0011] 1:10 expected ')' to close node pattern
+====
+MATCH (n) WHERE RETURN n
+----
+[E0043] 1:17 expected expression after WHERE
+====
+MATCH (n {x: 1 RETURN n
+----
+[E0018] 1:16 expected '}' to close property map
+====
+MATCH (n:) RETURN n
+----
+[E0016] 1:10 expected label after ':'
+====
+RETURN 'oops
+----
+[E0004] 1:8 unterminated string literal
+====
+MATCH (a)-[r (b) RETURN a
+----
+[E0015] 1:14 expected ']' to close relationship detail
+====
+MATCH (a) RETURN [(a)-->(b) WHERE b.x]
+----
+[E0106] 1:38 expected `|` and a projection in pattern comprehension
+====
+RETURN [(a)-->(b) WHERE b.x]
+----
+[E0106] 1:28 expected `|` and a projection in pattern comprehension
+====
+RETURN EXISTS { MATCH (n) RETURN n
+----
+[E0107] 1:35 expected '}' to close EXISTS { ... }
+====
+RETURN EXISTS ( MATCH (n)
+----
+[E0072] 1:26 expected ')' to close EXISTS ( ... )
+====
+RETURN EXISTS ( (a)-->(b)
+----
+[E0072] 1:26 expected ')' to close EXISTS ( ... )
+====
+RETURN n.age IS TYPED 42
+----
+[E0088] 1:23 expected type name after `IS [NOT] TYPED`
+====
+RETURN n.age :: 42
+----
+[E0089] 1:17 expected type name after `::`
+====
+RETURN n IS 42
+----
+[E0025] 1:13 expected NULL after IS
+====
+RETURN ANY(x OF xs)
+----
+[E0066] 1:14 expected `IN`
+[E0067] 1:17 expected `)` to close list predicate
+====
+RETURN CASE WHEN n.x = 1 'a' END
+----
+[E0070] 1:26 expected `THEN` in CASE arm
+====
+RETURN CASE WHEN n.x = 1 THEN 'a'
+----
+[E0071] 1:34 expected `END` to close CASE expression
+====
+RETURN { a: }
+----
+[E0051] 1:13 expected expression for map value
+====
+RETURN { a 1 }
+----
+[E0050] 1:12 expected ':' in map entry
+====
+RETURN n { 42 }
+----
+[E0082] 1:12 expected `.name`, `key: expr`, `.*`, or `*` in map projection
+====
+RETURN n.
+----
+[E0031] 1:10 expected property key after '.'
+====
+RETURN foo(1, 2
+----
+[E0034] 1:16 expected ')' to close function call
+====
+RETURN xs[0
+----
+[E0064] 1:12 expected ']' to close indexing bracket
+====
+RETURN n.s STARTS 'foo'
+----
+[E0029] 1:19 expected WITH after STARTS
+====
+RETURN n.s ENDS 'foo'
+----
+[E0030] 1:17 expected WITH after ENDS
+====
+RETURN (1 + 2
+----
+[E0028] 1:14 expected ')' to close expression
+====
+CREATE SCHEMA
+----
+[E0022] 1:14 expected schema path or identifier
+====
+CREATE GRAPH
+----
+[E0022] 1:13 expected graph name (identifier or `/path`)
+====
+CREATE GRAPH g ::42
+----
+[E0022] 1:18 expected graph-type name or inline literal
+====
+CREATE GRAPH g TYPED 42
+----
+[E0022] 1:22 expected graph-type name or inline literal
+====
+CREATE GRAPH g ANY AS X Y src
+----
+[E0022] 1:23 expected `COPY` after `AS`
+[E0008] 1:25 expected ';' or end of input
+====
+CREATE GRAPH g ANY AS COPY src
+----
+[E0022] 1:28 expected `OF` after `AS COPY`
+====
+CREATE GRAPH g ANY AS COPY OF
+----
+[E0109] 1:30 expected a graph, table or schema reference
+====
+CREATE GRAPH /foo/
+----
+[E0022] 1:19 expected identifier after `/`
+====
+CREATE GRAPH g {(A {x STRING})
+----
+[E0018] 1:31 expected `}` to close inline graph type
+====
+CREATE GRAPH g {(A {x STRING}),BAD}
+----
+[E0009] 1:32 expected `(` to start a graph-type element
+====
+CREATE GRAPH g {(A {x STRING}
+----
+[E0011] 1:30 expected `)` to close graph-type element; a name comes before any `:Label`
+====
+CREATE GRAPH g {(A: {x STRING})}
+----
+[E0016] 1:21 expected label after `:`
+====
+CREATE GRAPH g {(A {x})}
+----
+[E0022] 1:22 expected type name after property key
+====
+CREATE GRAPH g {(A {: STRING})}
+----
+[E0019] 1:21 expected property key
+[E0008] 1:30 expected ';' or end of input
+====
+CREATE GRAPH g {(A {x STRING)}
+----
+[E0018] 1:29 expected `}` to close property-type map
+====
+SESSION GRAPH CURRENT_GRAPH
+----
+[E0091] 1:9 expected SET, RESET or CLOSE after SESSION
+====
+SESSION SET PROPERTY foo
+----
+[E0092] 1:22 expected GRAPH after PROPERTY in SESSION SET PROPERTY GRAPH
+====
+SESSION SET FOO bar
+----
+[E0092] 1:13 expected SCHEMA, GRAPH, TABLE, VALUE or TIME ZONE after SESSION SET
+====
+SESSION SET TIME "utc"
+----
+[E0094] 1:18 expected ZONE after TIME in SESSION SET TIME ZONE
+====
+SESSION SET TIME ZONE foo
+----
+[E0095] 1:23 expected string literal time zone after TIME ZONE
+====
+SESSION SET VALUE IF EXISTS $foo = 42
+----
+[E0092] 1:22 expected NOT EXISTS after IF
+====
+SESSION SET VALUE IF NOT $foo = 42
+----
+[E0092] 1:26 expected EXISTS
+====
+SESSION SET VALUE = 42
+----
+[E0096] 1:19 expected `$param` in SESSION SET
+====
+SESSION SET VALUE $foo 42
+----
+[E0110] 1:24 expected `=` and a value
+====
+SESSION SET VALUE $foo =
+----
+[E0098] 1:25 expected a value
+====
+SESSION SET GRAPH
+----
+[E0109] 1:18 expected a graph, table or schema reference
+====
+MATCH+RETURN is 1 Statement
+----
+[E0009] 1:6 expected '(' to start a node pattern
+[E0036] 1:14 expected expression in RETURN item
+====
+RETURN 1; junk RETURN 2
+----
+[E0045] 1:11 expected a clause (MATCH/WITH/RETURN/...)
+====
+RETURN clause missing after recovery
+----
+[E0008] 1:15 expected ';' or end of input
+====
+MATCH (n:!) RETURN n
+----
+[E0101] 1:11 expected label expression after '!'
+====
+MATCH (n) RETURN n )
+----
+[E0008] 1:20 expected ';' or end of input
+====
+RETURN 1 /* open
+----
+[E0005] 1:10 unterminated block comment
+====
+RETURN 0x
+----
+[E0006] 1:8 invalid numeric literal `0x`
+====
+RETURN 1e
+----
+[E0008] 1:9 expected ';' or end of input
+====
+foo
+----
+[E0007] 1:1 expected statement
+====
+MATCH (a)-->
+----
+====
+MATCH (a)-[r](b) RETURN 1
+----
+[E0014] 1:14 expected '-' or '->' to close relationship
+====
+MATCH (a)-[r:]->(b) RETURN r
+----
+[E0017] 1:14 expected relationship type after ':'
+====
+MATCH (n {a 1}) RETURN n
+----
+[E0020] 1:13 expected ':' in property entry
+====
+MATCH (n {a: }) RETURN n
+----
+[E0021] 1:14 expected expression for property value
+====
+RETURN NOT
+----
+[E0024] 1:11 expected operand after unary NOT_KW
+====
+RETURN 1 +
+----
+[E0026] 1:11 expected right-hand side of binary expression
+====
+RETURN ()
+----
+====
+RETURN a[]
+----
+[E0032] 1:10 expected index expression
+====
+RETURN a[1
+----
+[E0064] 1:11 expected ']' to close indexing bracket
+====
+MATCH (n) SET n[1 = 2
+----
+[E0033] 1:22 expected ']' to close index expression
+====
+RETURN f(1,)
+----
+[E0035] 1:12 expected function argument
+====
+RETURN 1 AS
+----
+[E0037] 1:12 expected identifier after AS
+====
+RETURN 1 ORDER 2
+----
+[E0038] 1:16 expected BY after ORDER
+====
+RETURN 1 ORDER BY
+----
+[E0039] 1:18 expected expression in ORDER BY
+====
+RETURN 1 SKIP
+----
+[E0040] 1:14 expected expression after SKIP
+====
+RETURN 1 LIMIT
+----
+[E0041] 1:15 expected expression after LIMIT
+====
+OPTIONAL RETURN 1
+----
+[E0042] 1:10 expected MATCH or CALL after OPTIONAL
+====
+RETURN 'a\q'
+----
+[E0046] 1:10 invalid escape sequence `\q`
+====
+CALL
+----
+[E0073] 1:5 expected procedure name after CALL
+====
+CALL p(1
+----
+[E0074] 1:9 expected `)` to close CALL argument list
+====
+CALL p() YIELD
+----
+[E0075] 1:15 expected identifier in YIELD item
+====
+CALL (x) RETURN 1
+----
+[E0108] 1:10 expected `{` to open a block
+====
+RETURN VALUE RETURN
+----
+[E0036] 1:20 expected expression in RETURN item
+====
+FOR x [1] RETURN x
+----
+[E0111] 1:7 expected IN after the FOR variable
+====
+SELECT 1 FROM
+----
+[E0109] 1:14 expected a graph, table or schema reference
+====
+MATCH ANY SHORTEST RETURN 1
+----
+[E0009] 1:20 expected '(' to start a node pattern
+====
+MATCH (a)-->{,(b) RETURN 1
+----
+[E0114] 1:15 expected '}' to close the quantifier
+====
+MATCH (a)-/ /->(b) RETURN 1
+----
+[E0115] 1:13 expected a label in the simplified path
+====
+RETURN 1 IS TYPED LIST<
+----
+[E0116] 1:24 expected an element type
+====
+RETURN CAST(1 AS )
+----
+[E0116] 1:18 expected a type
+====
+RETURN n IS SOURCE e
+----
+[E0117] 1:20 expected OF
+====
+RETURN n IS NORMALIZED NFC
+----
+[E0008] 1:24 expected ';' or end of input
+====
+RETURN CASE x WHEN IS NFC THEN 1 END
+----
+[E0117] 1:27 expected NORMALIZED after the normal form
+====
+SESSION
+----
+[E0091] 1:8 expected SET, RESET or CLOSE after SESSION
+====
+START
+----
+[E0119] 1:6 expected TRANSACTION after START
+====
+CREATE GRAPH
+----
+[E0022] 1:13 expected graph name (identifier or `/path`)
+====
+CREATE OR REPLACE
+----
+[E0120] 1:18 expected SCHEMA, GRAPH or GRAPH TYPE
+====
+DROP
+----
+[E0120] 1:5 expected SCHEMA, GRAPH or GRAPH TYPE
+====
+CREATE GRAPH g LIKE
+----
+[E0109] 1:20 expected a graph, table or schema reference
+====
+RETURN ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+----
+[E0023] 1:136 nesting exceeds the parser limit
+====
+MATCH (a)-->{1,2(b) RETURN 1
+----
+[E0114] 1:17 expected '}' to close the quantifier
+====
+MATCH (a)-->{1,2 (b) RETURN 1
+----
+[E0114] 1:18 expected '}' to close the quantifier
+====
+MATCH (a)-[:R]->{,(b) RETURN 1
+----
+[E0114] 1:19 expected '}' to close the quantifier
+====
+CREATE (a)-->
+----
+[E0010] 1:14 expected node pattern after relationship
+====
+RETURN 1 + (*)
+----
+[E0027] 1:13 expected expression inside parentheses
+[E0026] 1:14 expected right-hand side of binary expression
+====
+SELECT 1 FROM g RETURN
+----
+[E0112] 1:17 expected MATCH or a nested query after FROM
+[E0036] 1:23 expected expression in RETURN item
+====
+MATCH ((a)-->(b) RETURN 1
+----
+[E0113] 1:18 expected ')' to close the path pattern
+====
+MATCH (a) KEEP x RETURN 1
+----
+[E0113] 1:16 expected a path mode or selector after KEEP
+====
+SESSION RESET ALL
+----
+[E0118] 1:18 expected PARAMETERS or CHARACTERISTICS after ALL
+====
+SESSION RESET PROPERTY
+----
+[E0118] 1:23 expected GRAPH
+====
+SESSION RESET PARAMETER
+----
+[E0118] 1:24 expected `$param`
+====
+RETURN 1 UNION
+----
+[E0045] 1:15 expected a clause (MATCH/WITH/RETURN/...)
+====
+CREATE (a)--
+----
+[E0010] 1:13 expected node pattern after relationship
+====
+SELECT
+----
+[E0036] 1:7 expected expression in RETURN item
+====
+}
+----
+[E0007] 1:1 expected statement
+====
+NEXT RETURN 1
+----
+[E0007] 1:1 expected a query before NEXT
+====
+RETURN 1 NEXT
+----
+[E0007] 1:14 expected a query after NEXT
+====
+OPTIONAL { } RETURN 1
+----
+[E0045] 1:12 expected MATCH in the OPTIONAL block
+====
+RETURN count(DISTINCT)
+----
+[E0035] 1:22 expected function argument
+====
+RETURN trim(BOTH a)
+----
+[E0035] 1:19 expected FROM and a string
+====
+CREATE GRAPH TYPE g {(,)~[:A]~()}
+----
+[E0011] 1:23 expected `)` to close graph-type element; a name comes before any `:Label`
+[E0009] 1:24 expected `(` to start a graph-type element
+====
+RETURN x :: (,)~[:A]~()
+----
+[E0011] 1:14 expected `)` to close graph-type element; a name comes before any `:Label`
+[E0036] 1:15 expected expression in RETURN item
+====
+RETURN a :: (: (b) - ) -[r]->(c)
+----
+[E0016] 1:16 expected label after `:`
+[E0026] 1:22 expected right-hand side of binary expression

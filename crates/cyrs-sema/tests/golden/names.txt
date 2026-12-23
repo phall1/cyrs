@@ -1,0 +1,166 @@
+RETURN x
+----
+[E1001] `x`: unresolved variable `x`
+====
+MATCH (a) WITH a.name AS name RETURN a
+----
+[E1001] `a`: unresolved variable `a`
+====
+MATCH (a) WHERE b.x = 1 RETURN a
+----
+[E1001] `b`: unresolved variable `b`
+====
+MATCH (a) RETURN a.x AS y ORDER BY a.z, y
+----
+====
+MATCH (a) CALL { MATCH (b) RETURN b } RETURN a, b
+----
+====
+MATCH (a) CALL (a) { MATCH (a)-->(b) RETURN b } RETURN a, b
+----
+====
+MATCH (a) RETURN EXISTS { MATCH (a)-->(b) WHERE b.x = a.x } AS e
+----
+====
+MATCH (a) RETURN b, [b IN [1] | b], b
+----
+[E1001] `b`: unresolved variable `b`
+[E1001] `b`: unresolved variable `b`
+[E1007] `b`: more than one column is named `b`
+====
+UNWIND [1] AS a UNWIND [2] AS a RETURN a
+----
+[E1006] `a`: variable `a` is already defined
+====
+LET a = 1 LET a = 2 RETURN a
+----
+[E1006] `a`: variable `a` is already defined
+====
+MATCH (a)-[a]->(b) RETURN a
+----
+[E2008] `a`: variable `a` is bound to a node but is used as a relationship here
+====
+MATCH (a) MATCH ()-[a]->() RETURN a
+----
+[E2008] `a`: variable `a` is bound to a node but is used as a relationship here
+====
+MATCH ()-[r]->()-[r]->() RETURN r
+----
+[E2014] `-[r]->`: relationship variable `r` is used twice in one pattern
+====
+UNWIND [1] AS n MATCH (n) RETURN n
+----
+[E2008] `(n)`: variable `n` holds a value of type `Int` but is used as a node here
+====
+RETURN 1 AS a, 2 AS a
+----
+[E1007] `2 AS a`: more than one column is named `a`
+====
+RETURN {a: 1}.a AS a, a
+----
+[E1001] `a`: unresolved variable `a`
+[E1007] `a`: more than one column is named `a`
+====
+MATCH (n) WITH n.name RETURN 1
+----
+[E1008] `n.name`: this expression needs a name; add `AS name`
+====
+CREATE GRAPH TYPE t { (a :A)-[:R]->(b :B), (a)-[:S]->(c) }
+----
+[E1009] `(a)-[:S]->(c)`: the graph type defines no node type `a`
+[E1009] `(a)-[:S]->(c)`: the graph type defines no node type `c`
+====
+MATCH () RETURN *
+----
+[E2015] `*`: `*` has no variables to stand for here
+====
+RETURN 1 AS a UNION RETURN 2 AS b
+----
+[E2016] `UNION RETURN 2 AS b`: every part of a combined query must return the same columns
+====
+RETURN 1 AS a UNION RETURN 2 AS a UNION ALL RETURN 3 AS a
+----
+[E2017] `UNION ALL RETURN 3 AS a`: different set operators cannot be mixed in one query
+====
+MATCH (n) RETURN n MATCH (m) RETURN m
+----
+[E2018] `MATCH (m)`: no clause can follow the result of a query
+[E2018] `RETURN m`: no clause can follow the result of a query
+====
+MATCH (n)
+----
+[E2019] `MATCH (n)`: the query ends without returning a result or changing the graph
+====
+MATCH (n) WITH n
+----
+[E2019] `WITH n`: the query ends without returning a result or changing the graph
+====
+RETURN 9223372036854775808
+----
+[E2020] `9223372036854775808`: this number is out of range
+====
+RETURN -9223372036854775808
+----
+====
+MATCH (n) WHERE count(n) > 1 RETURN n
+----
+[E2021] `count(n)`: aggregate function `count` is not allowed here
+====
+RETURN count(count(1))
+----
+[E2022] `count(1)`: aggregate function `count` cannot be used inside another aggregate
+====
+MATCH (n) RETURN n.a + count(n)
+----
+[E2023] `n`: this value is neither aggregated nor one of the grouping keys
+====
+MATCH (n) RETURN n.a, count(n) ORDER BY n.b
+----
+[E1001] `n`: unresolved variable `n`
+====
+MATCH (n) RETURN n.city AS city, count(*) AS c GROUP BY city
+----
+====
+CREATE (a)-[:R|S]->(b)
+----
+[E2024] `-[:R|S]->`: a new relationship needs exactly one type
+====
+CREATE (a)--(b)
+----
+[E2024] `--`: a new relationship needs exactly one type
+[E2024] `--`: a new relationship needs a direction
+====
+MATCH (a) CREATE (a:B)
+----
+[E1006] `(a:B)`: variable `a` is already defined
+====
+RETURN 1 LIMIT x
+----
+[E1001] `x`: unresolved variable `x`
+====
+MATCH (n) RETURN n LIMIT n.x
+----
+[E2025] `n.x`: LIMIT cannot depend on the values of a row
+====
+RETURN 1 SKIP -1
+----
+[E2026] `-1`: OFFSET cannot be negative
+====
+MATCH (a)-[*2..1]->(b) RETURN a
+----
+====
+MATCH (a) RETURN (a)-->()
+----
+[E2027] `(a)-->()`: a pattern is a condition, not a value; use EXISTS { … }
+====
+RETURN 1 AS x NEXT YIELD x AS y RETURN y
+----
+====
+// shadowing
+MATCH (n) RETURN [n IN [1] | n] AS m
+----
+[E1002] `n`: variable `n` shadows an outer binding
+====
+MATCH (a)-->{2,1}(b) RETURN a
+----
+[E2027] `{2,1}`: the upper bound is less than the lower bound

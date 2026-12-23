@@ -7,8 +7,9 @@ Audience: agents — human or model — working inside the Rust workspace
 without breaking its invariants. This is the operations manual, not the
 design doc. The design doc is `docs/specs/0001-cypher-frontend.md`,
 **locked**; twenty-three numbered sections, referenced throughout as
-`§N`. The spec wins on architectural questions; rust-analyzer / Biome /
-ruff house style wins where the spec is silent (§23).
+`§N`. Where [spec 0006](docs/specs/0006-one-pipeline.md) differs, the code
+follows 0006. The spec wins on architectural questions; rust-analyzer /
+Biome / ruff house style wins where the spec is silent (§23).
 
 ---
 
@@ -24,11 +25,11 @@ is surfaced. Ambiguity is resolved by asking.
 ## 1. What this workspace is, and is not
 
 **Is:** a standalone, domain-free Rust front-end for Cypher / GQL. Lexer,
-recovering parser, lossless CST, typed AST, HIR with name resolution,
-schema-aware semantic analysis, diagnostics, formatter, Salsa-based
-incremental DB, LSP server, agent JSON API, CLI. Fifteen crates under
-`crates/`, one `xtask/` for developer tasks. Rust-compiler-grade testing
-bar (§17).
+recovering parser, lossless CST, HIR with name resolution, schema-aware
+semantic analysis, plans, diagnostics, formatter, Salsa-based incremental
+DB, LSP server, agent JSON API, CLI, C / WebAssembly / Python interfaces.
+[`docs/overview.md`](docs/overview.md) is the map. Rust-compiler-grade
+testing bar (§17).
 
 **Is not:**
 
@@ -56,7 +57,7 @@ green tests.
   across all `.rs` files minus `tests/` fixtures. One-off fixture strings
   in corpus files are allowed; source code names are not.
 - **C2.3 — no overlay crates.** Every crate in `crates/` is either a
-  layer from §3.1 or the meta-crate `cypher`. Nothing else lands here.
+  layer from §3 or the meta-crate `cyrs-lang`. Nothing else lands here.
 - **C2.4 — published-shaped.** `README.md`, `LICENSE-APACHE`,
   `LICENSE-MIT`, crate-level docs, `docs.rs`-clean. 
 - **C2.5 — own toolchain.** `rust-toolchain.toml` lives here. MSRV
@@ -70,29 +71,22 @@ The edges below are the only allowed dependencies. No "convenience"
 exceptions.
 
 ```
-cyrs-syntax        → (external only: rowan, logos, smol_str, text-size, drop_bomb)
-cyrs-ast           → cyrs-syntax
-cyrs-hir           → cyrs-ast, cyrs-syntax
-cyrs-schema        → cyrs-syntax (types only)
-cyrs-project       → cyrs-schema, smol_str, thiserror, serde, toml,
-                       globset, walkdir
-cyrs-sema          → cyrs-hir, cyrs-schema
-cyrs-diag          → cyrs-syntax
+cyrs-syntax        → (external only: rowan, text-size)
+cyrs-hir           → cyrs-syntax
 cyrs-plan          → cyrs-hir
 cyrs-fmt           → cyrs-syntax
-cyrs-db            → cyrs-syntax, cyrs-hir, cyrs-sema, cyrs-plan,
-                       cyrs-schema, cyrs-diag, salsa
-cyrs-lang-services → cyrs-db, cyrs-hir, cyrs-schema, cyrs-sema,
-                       cyrs-syntax, cyrs-ast, cyrs-fmt
-cyrs-lsp           → cyrs-lang-services, cyrs-db, cyrs-diag,
-                       cyrs-fmt, lsp-server, lsp-types
-cyrs-agent         → cyrs-lang-services, cyrs-db, cyrs-diag,
-                       cyrs-fmt, serde_json
-cyrs-cli           → cyrs-db, cyrs-diag, cyrs-fmt, cyrs-schema,
-                       cyrs-project
-cyrs-tck           → cyrs-db
-cyrs-testkit       → any (dev only, not published)
-cypher               → all non-binary crates above
+cyrs-diag          → cyrs-syntax
+cyrs-schema        → (external only)
+cyrs-project       → cyrs-schema
+cyrs-sema          → cyrs-hir, cyrs-schema, cyrs-diag, cyrs-syntax
+cyrs-db            → all of the above but cyrs-fmt, cyrs-project; salsa
+cyrs-lang-services → cyrs-db and what it contains, cyrs-project
+cyrs-lang          → everything above (the meta-crate; library name `cyrs`)
+cyrs-lsp, cyrs-agent, cyrs-cli → cyrs-lang-services and what it contains,
+                                 cyrs-fmt; lsp and cli also cyrs-project
+cyrs-ffi, cyrs-wasm, cyrs-py   → cyrs-agent
+cyrs-tck           → the layers up to cyrs-plan, cyrs-fmt (not published)
+cyrs-testkit       → nothing (dev only, not published)
 ```
 
 - **`cyrs-lang-services` is the shared home for LSP/agent engines.**
@@ -106,16 +100,13 @@ cypher               → all non-binary crates above
 - **Binaries are thin shells.** No analysis logic in `cyrs-lsp`,
   `cyrs-agent`, `cyrs-cli`. If you catch yourself writing a parser
   call inside a binary crate, move it into the relevant library crate.
-- **`cyrs-testkit` is dev-only.** Never re-exported from `cypher`.
+- **`cyrs-testkit` is dev-only.** Never re-exported from `cyrs-lang`.
 
 **Pointing embedders at the right layer.** The crate graph above is
 internal — who may depend on whom *inside* the workspace. The
 external-consumer question ("which layer should I depend on?") is
-answered by [`docs/integration-depth.md`](docs/integration-depth.md):
-decision table by embedder kind, per-layer entry-point snippets,
-stability-promise matrix per surface. Beads, PR reviews, and issues
-triaging "which layer should X consume?" link that doc rather than
-restating the spec.
+answered by [`docs/integration-depth.md`](docs/integration-depth.md), whose
+examples are tested. Link it rather than restating it.
 
 ---
 
@@ -205,14 +196,13 @@ verbatim when fanning out:
    is forbidden."
 5. "Operate only on the files listed in your prompt. A shared file
    (`crates/cyrs-syntax/src/kind.rs`, `lexer.rs`, `parser.rs`,
-   `cypher.ungrammar`, `diag/codes.rs`, `diag/tests/registry.rs`)
+   `diag/codes.rs`)
    touched by another in-flight bead is a stop-and-report case. The
    orchestrator pre-allocates SyntaxKind raw u16 values and `DiagCode`
    slots; reservations are followed exactly."
 
 **Pre-allocation discipline for shared-file work.** When fanning out
-beads that all add to `kind.rs` / `lexer.rs` / `cypher.ungrammar`, the
-orchestrator pre-allocates in the dispatch prompt:
+beads that all add to `kind.rs` / `lexer.rs`, the orchestrator pre-allocates in the dispatch prompt:
 
 - `SyntaxKind` raw `u16` values (e.g. `INSERT_KW = 181`, `FILTER_KW =
   182` — leave explicit gaps for reservations).
@@ -237,20 +227,19 @@ Every commit runs (the hook will do it):
 cargo xtask gate
 ```
 
-which invokes, in order, on the touched crates:
+which runs on the whole workspace:
 
 1. `cargo fmt --check`
-2. `cargo clippy --all-targets -- -D warnings`
-3. `cargo test` (unit + snapshot)
-4. `cargo deny check`
-5. Non-coupling greps (§2 denylist)
-6. Diagnostic-code registry lint (§10.2, codes are stable, no dupes)
+2. `cargo clippy --all-targets --all-features -- -D warnings`
+3. `cargo test --all-features`
+4. `cargo xtask doc`: rustdoc without warnings
+5. `cargo deny check`
+6. `cargo xtask check`: denylist (§2), changelogs, C header up to date
 
 A failing gate blocks the commit. `--no-verify` is not the answer.
 A genuinely broken gate gets fixed in a dedicated commit, not bypassed.
 
-Heavier gates run nightly in CI, not pre-commit: fuzz (5-min PR, 24h
-nightly), `cargo mutants`, Miri, coverage. See §17.4–17.12.
+Heavier checks run in CI: see [`docs/development.md`](docs/development.md).
 
 ---
 
@@ -299,8 +288,7 @@ and is not used.
 ## 6. Spec discipline
 
 - Every non-trivial design decision lives in a numbered spec under
-  `docs/specs/`. Spec 0001 is locked; further specs (0002…) are the
-  only mechanism for evolving v1 scope.
+  `docs/specs/`. An accepted spec is not edited; a later one amends it.
 - Open questions live in the spec's §21, not in scattered comments.
 - Deferred work lives in §20 of the relevant spec, not in TODOs.
 - An implementation that contradicts the spec is a stop-and-amend
@@ -313,9 +301,9 @@ and is not used.
 
 - Codes are **stable**. Once assigned, never change meaning. Retired
   codes are never reused.
-- Registry lives at `crates/cyrs-diag/src/codes.rs`. Every emit
-  site references a registered constant; raw strings are forbidden by
-  CI lint.
+- The list is the `codes!` macro in `crates/cyrs-diag/src/codes.rs`. Every
+  emit site uses a `DiagCode`, never a string.
+  [`docs/diagnostics.md`](docs/diagnostics.md) is generated from it.
 - Ranges:
 
 | Range           | Meaning                                   |
@@ -330,11 +318,10 @@ and is not used.
 | `W7000–W7999`   | Performance warnings                      |
 | `N8000–N8999`   | Informational notes                       |
 
-- New check → new code, pulled from the next free slot in the relevant
-  range and added to the registry with a message + docs page stub.
-- CI fails on: duplicate codes, codes emitted but not registered, codes
-  registered but not emitted (dead code), code message mutations
-  without a registry bump.
+- New check → new code, the next free number of its range, with a doc comment
+  that says what it means. Then `BLESS=1 cargo test -p cyrs-diag --test docs`.
+- `crates/cyrs-diag/tests/registry.rs` fails on duplicates, on codes that
+  nothing reports, and on the reuse of a retired one.
 
 ---
 
@@ -343,43 +330,35 @@ and is not used.
 The bar is rust-compiler-grade. A bead lowering any of these does not
 ship.
 
-- **Unit tests** per crate, covering the public API and internal
-  modules that have branching logic.
-- **Snapshot tests** (`insta`) for anything shaped like output: CST,
-  AST, HIR, diagnostics, plans, formatter output. Regenerate with
-  `cargo insta review`; CI rejects unreviewed diffs.
-- **Property tests** (`proptest`): the seven named properties in §17.3
-  are non-negotiable. Adding a new public type that emits output
-  typically implies a new property.
-- **Compiletest corpus** (`tests/ui/**` per crate) for anything that
-  produces diagnostics. `cargo xtask bless` regenerates; CI rejects
-  unblessed diffs.
-- **Fuzz targets** exist for lexer, parser, formatter, sema, plan
-  (§17.4). PR gate: 5 minutes per target. Any panic is a blocker.
-- **TCK conformance** (`cyrs-tck`): the v1 tags in §17.5 must be
-  green on every PR.
-- **Benchmarks** (`criterion`) with a 10% regression gate per §17.10.
-- **Miri** nightly with `-Zmiri-strict-provenance`. No UB, including
-  in dependencies.
+- **Golden files** (`tests/golden/*.txt`) for anything shaped like output:
+  trees, programs, diagnostics, plans, formatted text. `cargo xtask bless`
+  regenerates; read the diff before committing it.
+- **Results.** Changes to what a query means are proven by running plans:
+  `crates/cyrs-tck` (openCypher TCK and `tests/golden/gql.txt`).
+- **Conformance** has no list of tolerated failures. Do not add one.
+- **Property tests** (`proptest`): lossless trees, idempotent formatting,
+  no panic, bounded depth.
+- **Fuzzing:** two targets, `text` and `sentences`. Any panic is a blocker.
+- **Benchmarks:** each layer is linear in the size of the input.
 - **Determinism** (§17.14): no `HashMap` iteration order in outputs.
   Use `BTreeMap` or `IndexMap` for anything that crosses the public
   API.
 
-Coverage minimums per crate are in §17.9. Beads that drop a crate
+Coverage floors per crate are in `.github/coverage-floors.json`. Beads that drop a crate
 below its floor do not land.
 
 ---
 
 ## 9. Dialect gates (§9)
 
-Every construct that differs between `GqlAligned` and `OpenCypherV9`
-goes through `DialectGate`. `if dialect == …` checks scattered across
-the codebase are not the pattern; every gate is a named constant with
-its own diagnostic code in the `E4000–E4999` range.
+One grammar accepts everything. `GqlAligned` reports nothing about dialect;
+`OpenCypherV9` has a list of the node kinds it allows, in
+`crates/cyrs-sema/src/dialect.rs`, and rejects the rest. A new construct is
+thus rejected there until it is listed. `if dialect == …` checks elsewhere are
+not the pattern: the dialect decides what is accepted, never what it means.
 
-`Neo4jCurrent` is not in v1 (§9.3). Beads asking for APOC, `EXISTS {}`
-subqueries, `CALL { ... }`, `LOAD CSV`, `SHOW`, or `CYPHER` prefixes
-are out of scope — rejected with a pointer to §19 / §20.
+`Neo4jCurrent` is not a dialect here. APOC, `LOAD CSV`, `SHOW` and `CYPHER`
+prefixes are out of scope.
 
 ---
 
@@ -403,12 +382,10 @@ are out of scope — rejected with a pointer to §19 / §20.
   Miri) run in CI or via an `xtask` subcommand.
 - **`br`** — beads CLI for task state.
   `cargo install --git https://github.com/Dicklesworthstone/beads_rust.git`.
-- **`cargo xtask`** — the project's developer-task hub. Subcommands:
-  `gate` (pre-commit), `bless` (regenerate UI tests), `codegen` (regen
-  AST from ungrammar), `release` (gated release), `fuzz <target>`.
+- **`cargo xtask`** — `gate`, `check`, `bless`, `doc`, `fuzz`,
+  `tree-sitter-parity`, `wasm`, `cbindgen`.
 - **`cargo fuzz`, `cargo mutants`, `cargo llvm-cov`** — installed on
   CI runners; optional locally.
-- **`cargo insta`** — required locally for snapshot review.
 - **`cargo deny`** — runs in gate; install locally with
   `cargo install cargo-deny --locked`.
 

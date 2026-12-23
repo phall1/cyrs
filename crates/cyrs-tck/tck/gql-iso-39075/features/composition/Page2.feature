@@ -14,7 +14,6 @@
 Feature: Page2 - GQL OFFSET synonym and NULLS FIRST/LAST sort trailer
 
   # ISO/IEC 39075:2024 §14.13.7 — OFFSET (the other offsetSynonym).
-  @covers:offsetClause,offsetSynonym,orderByAndPageStatement,primitiveResultStatement,returnStatement,nonNegativeIntegerSpecification,simpleMatchStatement,matchStatement
   Scenario: [1] OFFSET alone (offsetSynonym)
     Given an empty graph
     When executing query:
@@ -27,7 +26,6 @@ Feature: Page2 - GQL OFFSET synonym and NULLS FIRST/LAST sort trailer
 
   # ISO/IEC 39075:2024 §14.13.7 + §14.13.* — LIMIT followed by
   # OFFSET (the explicit ANSI spelling), composed with a RETURN.
-  @covers:offsetClause,offsetSynonym,limitClause,orderByAndPageStatement,primitiveResultStatement,returnStatement,nonNegativeIntegerSpecification,simpleMatchStatement,matchStatement
   Scenario: [2] LIMIT then OFFSET
     Given an empty graph
     When executing query:
@@ -41,7 +39,6 @@ Feature: Page2 - GQL OFFSET synonym and NULLS FIRST/LAST sort trailer
 
   # ISO/IEC 39075:2024 §14.13.6 — sortSpecification with a
   # `nullOrdering` trailer (NULLS FIRST), no orderingSpecification.
-  @covers:nullOrdering,orderByClause,sortSpecificationList,sortSpecification,sortKey,orderByAndPageStatement,primitiveResultStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [3] ORDER BY x NULLS FIRST
     Given an empty graph
     When executing query:
@@ -54,7 +51,6 @@ Feature: Page2 - GQL OFFSET synonym and NULLS FIRST/LAST sort trailer
 
   # ISO/IEC 39075:2024 §14.13.6 — sortSpecification with both an
   # orderingSpecification (`DESC`) and a `nullOrdering` (`NULLS LAST`).
-  @covers:nullOrdering,orderingSpecification,orderByClause,sortSpecificationList,sortSpecification,sortKey,orderByAndPageStatement,primitiveResultStatement,returnStatement,simpleMatchStatement,matchStatement
   Scenario: [4] ORDER BY x DESC NULLS LAST
     Given an empty graph
     When executing query:

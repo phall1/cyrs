@@ -1,8 +1,7 @@
 {
   "name": "cyrs-ffi-node-smoke",
-  "version": "0.0.1",
   "private": true,
-  "description": "Node smoke test for cyrs-ffi via koffi (spec 0004 §10.2).",
+  "description": "Calls cyrs from Node through its C interface.",
   "type": "module",
   "scripts": {
     "start": "node index.js"

@@ -1,0 +1,557 @@
+MATCH (n) RETURN n
+----
+NodeScan n
+Project n
+Return n
+====
+MATCH (a:Person {name: $name})-[k:KNOWS WHERE k.since > 2000]->(b) WHERE b.age > a.age RETURN b.name AS name
+----
+NodeScan a :Person
+Filter a.name = $name
+Expand (a)-[k :KNOWS]->(b)
+Filter k.since > 2000
+Filter b.age > a.age
+Project b.name AS name
+Return name
+====
+// The second path starts at a node that is known
+MATCH (a)-->(b), (b)<--(c)-->(a) RETURN *
+----
+NodeScan a
+Expand (a)-[#3]->(b)
+Expand (b)<-[#4]-(c)
+Expand into (c)-[#5]->(a)
+DistinctEdges #3, #4, #5
+Project a, b, c
+Return a, b, c
+====
+MATCH (a)-[:R]->{1,3}(b) RETURN b
+----
+NodeScan a
+Repeat 1..3 a -> b by #3 -> #4 AS #5
+  Expand (#3)-[#2 :R]->(#4)
+DistinctEdges #5
+Project b
+Return b
+====
+MATCH (a) ((x)-[e]->(y) WHERE x.p < y.p)+ (b) RETURN count(e) AS n
+----
+NodeScan a
+Repeat 1.. a -> b by x#2 -> y#4 AS #9 list x#2 AS x#5, e#3 AS e#6, y#4 AS y#7
+  Expand (x#2)-[e#3]->(y#4)
+  Filter x#2.p < y#4.p
+DistinctEdges #9
+Project count(e#6) within row AS n
+Return n
+====
+MATCH (a)-[e]->?(b) RETURN e
+----
+NodeScan a
+Repeat 0..1 a -> b by #3 -> #4 AS #6 optional e#2 AS e#5
+  Expand (#3)-[e#2]->(#4)
+Project e#5
+Return e#5 AS e
+====
+MATCH p = (a)-[r*2..]->(b) RETURN p, r
+----
+NodeScan a
+Repeat 2.. a -> b by #4 -> #5 AS #7 list #2 AS r
+  Expand (#4)-[#2]->(#5)
+Extend path[a, #7, b] AS p
+DistinctEdges #7
+Project p, r
+Return p, r
+====
+MATCH p = ALL SHORTEST TRAIL (a:A)-[:R|S]->+(b:B) RETURN p
+----
+SelectPaths p all shortest trail
+  NodeScan a :A
+  Repeat 1.. a -> b by #3 -> #4 AS #6
+    Expand (#3)-[#2 :R|S]->(#4)
+  Filter b IS LABELED B
+  DistinctEdges #6
+  Extend path[a, #6, b] AS p
+DistinctEdges p
+Project p
+Return p
+====
+MATCH (a) (-[:R]->(b) | -[:S]->(b)) RETURN b
+----
+NodeScan a
+Extend a AS #6
+Branch distinct
+  |
+    Extend #6 AS #3
+    Expand (#3)-[#2 :R]->(b)
+    Extend b AS #7
+    Extend path[#3, #2, b] AS #9
+  |
+    Extend #6 AS #5
+    Expand (#5)-[#4 :S]->(b)
+    Extend b AS #7
+    Extend path[#5, #4, b] AS #9
+Extend #7 AS #8
+Extend path[#6, #9, #7] AS #10
+DistinctEdges #9
+Project b
+Return b
+====
+MATCH (a) OPTIONAL MATCH (a)-->(b) WHERE b.p = a.p RETURN a, b
+----
+NodeScan a
+Apply optional b, #2
+  Expand (a)-[#2]->(b)
+  Filter b.p = a.p
+Project a, b
+Return a, b
+====
+UNWIND [1, 2] AS x WITH x WHERE x > 1 RETURN DISTINCT x ORDER BY x DESC SKIP 1 LIMIT 2
+----
+Unnest [1, 2] AS x
+Project x
+Filter x > 1
+Project x
+Distinct
+Sort x desc
+Skip 1
+Limit 2
+Return x
+====
+MATCH (n) RETURN n.city AS city, count(*) AS n, avg(DISTINCT n.age) AS age ORDER BY n, city
+----
+NodeScan n#0
+Aggregate by n#0.city AS #4: count(*) AS #5, avg(distinct n#0.age) AS #6
+Project #4 AS city, #5 AS n#2, #6 AS age
+Sort n#2, city
+Return city, n#2 AS n, age
+====
+// No groups: always one row
+MATCH (n) RETURN count(*) + 1 AS n
+----
+NodeScan n#0
+Aggregate: count(*) AS #2
+Project #2 + 1 AS n#1
+Return n#1 AS n
+====
+FOR x IN $list WITH OFFSET i LET y = x + i FILTER y > 1 RETURN y
+----
+Unnest $list AS x at i from 0
+Extend x + i AS y
+Filter y > 1
+Project y
+Return y
+====
+RETURN 1 AS x UNION RETURN 2 AS x
+----
+|
+  Project 1 AS x#0
+Union x#2 = x#0 | x#1
+  Project 2 AS x#1
+Return x#2 AS x
+====
+RETURN 1 AS x EXCEPT ALL RETURN 2 AS x
+----
+|
+  Project 1 AS x#0
+Except all x#2 = x#0 | x#1
+  Project 2 AS x#1
+Return x#2 AS x
+====
+MATCH (n) RETURN n NEXT MATCH (n)-->(m) RETURN m
+----
+NodeScan n
+Project n
+Expand (n)-[#2]->(m)
+Project m
+Return m
+====
+MATCH (n) CALL (n) { MATCH (n)-->(m) RETURN count(m) AS c } RETURN c
+----
+NodeScan n
+Apply c
+  Expand (n)-[#2]->(m)
+  Aggregate: count(m) AS #4
+  Project #4 AS c
+Project c
+Return c
+====
+CALL db.labels() YIELD label AS l RETURN l
+----
+Call db.labels() yield label AS l
+Project l
+Return l
+====
+MATCH (n) WHERE EXISTS { (n)-->(:A) } AND NOT (n)<--() RETURN [(n)-->(m) | m.name] AS names
+----
+NodeScan n
+Filter EXISTS @3 AND (NOT EXISTS @5)
+  @3:
+    Expand (n)-[#1]->(#2 :A)
+  @5:
+    Expand (n)<-[#3]-(#4)
+Project [@8 | m.name] AS names
+  @8:
+    Expand (n)-[#6]->(m)
+Return names
+====
+RETURN VALUE { MATCH (n) RETURN count(*) AS c } AS c, [x IN [1, 2] WHERE x > 1 | x * 2] AS l, CASE 1 WHEN 1 THEN 'a' END AS s
+----
+Project VALUE @4.c#1 AS c#2, [x IN [1, 2] WHERE x > 1 | x * 2] AS l, CASE 1 WHEN _ = 1 THEN 'a' END AS s
+  @4:
+    NodeScan n
+    Aggregate: count(*) AS #6
+    Project #6 AS c#1
+Return c#2 AS c, l, s
+====
+CREATE (a:A {p: 1})-[:R {q: 2}]->(b) SET b.x = 1, b += {y: 2}, b:B REMOVE a.p, a:A
+----
+Create (a:A {p: 1}), (b), (a)-[#2:R {q: 2}]->(b)
+Set b.x = 1, b += {y: 2}, b:B
+Remove a.p, a:A
+====
+MERGE (a:A {id: 1}) ON CREATE SET a.new = TRUE ON MATCH SET a.seen = TRUE RETURN a
+----
+Merge a else create (a:A {id: 1}) on create set a.new = TRUE on match set a.seen = TRUE
+  NodeScan a :A
+  Filter a.id = 1
+Project a
+Return a
+====
+MATCH (n) DETACH DELETE n
+----
+NodeScan n
+Delete detach n
+====
+MATCH (n) DELETE n FINISH
+----
+NodeScan n
+Delete n
+Finish
+====
+USE g MATCH (n) RETURN n
+----
+UseGraph g
+NodeScan n
+Project n
+Return n
+====
+CREATE GRAPH IF NOT EXISTS g ANY
+----
+CreateGraph if not exists g any
+====
+START TRANSACTION READ ONLY MATCH (n) RETURN n COMMIT
+----
+StartTransaction read only
+;
+NodeScan n
+Project n
+Return n
+;
+Commit
+====
+SESSION SET VALUE $x = 1
+----
+SetParameter $x = 1
+====
+FOR x IN [1] MATCH (n {p: x}) RETURN n; MATCH (m) RETURN m
+----
+Unnest [1] AS x
+NodeScan n
+Filter n.p = x
+Project n
+Return n
+;
+NodeScan m
+Project m
+Return m
+====
+SESSION SET SCHEMA /a/b; SESSION SET GRAPH HOME_GRAPH; SESSION SET TIME ZONE 'UTC'; SESSION SET VALUE $x = 1; SESSION SET VALUE IF NOT EXISTS $x INT = 1; SESSION RESET TIME ZONE; SESSION RESET $x; SESSION RESET ALL CHARACTERISTICS; SESSION CLOSE
+----
+SetSchema /a/b
+;
+SetGraph HOME_GRAPH
+;
+SetTimeZone 'UTC'
+;
+SetParameter $x = 1
+;
+SetParameter if not exists $x = 1 TYPED INT
+;
+Reset TimeZone
+;
+Reset $x
+;
+Reset All
+;
+Close
+====
+START TRANSACTION; START TRANSACTION READ WRITE; START TRANSACTION READ ONLY; COMMIT; ROLLBACK
+----
+StartTransaction
+;
+StartTransaction read write
+;
+StartTransaction read only
+;
+Commit
+;
+Rollback
+====
+CREATE SCHEMA IF NOT EXISTS /s; DROP SCHEMA /s; CREATE GRAPH g ANY; CREATE OR REPLACE GRAPH g LIKE CURRENT_GRAPH; CREATE GRAPH g TYPED t AS COPY OF h; CREATE GRAPH TYPE t AS {(p :Person {name STRING NOT NULL})}; CREATE GRAPH TYPE u LIKE g; CREATE GRAPH TYPE v COPY OF ../t; DROP GRAPH IF EXISTS HOME_SCHEMA/g; DROP GRAPH TYPE $$s/t
+----
+CreateSchema if not exists /s
+;
+DropSchema /s
+;
+CreateGraph g any
+;
+CreateGraph or replace g like CURRENT_GRAPH
+;
+CreateGraph g typed t copy of h
+;
+CreateGraphType t {(p:Person {name :: STRING NOT NULL})}
+;
+CreateGraphType u like g
+;
+CreateGraphType v typed ../t
+;
+DropGraph if exists HOME_SCHEMA/g
+;
+DropGraphType $$s/t
+====
+AT . USE g MATCH (n) RETURN n
+----
+UseSchema ./
+UseGraph g
+NodeScan n
+Project n
+Return n
+====
+MATCH ANY 2 (a)-[:R]->+(b) MATCH ALL TRAIL (c)-[:R]->*(d) MATCH ANY SHORTEST (e)-[:R]->*(f) MATCH SHORTEST 2 (g)-[:R]->*(h) MATCH SHORTEST $k GROUPS (i)-[:R]->*(j) RETURN 1 AS one
+----
+SelectPaths #26 any 2 walk
+  NodeScan a
+  Repeat 1.. a -> b by #3 -> #4 AS #27
+    Expand (#3)-[#2 :R]->(#4)
+  DistinctEdges #27
+  Extend path[a, #27, b] AS #26
+DistinctEdges #26
+SelectPaths #28 all trail
+  NodeScan c
+  Repeat 0.. c -> d by #8 -> #9 AS #29
+    Expand (#8)-[#7 :R]->(#9)
+  DistinctEdges #29
+  Extend path[c, #29, d] AS #28
+DistinctEdges #28
+SelectPaths #30 any shortest walk
+  NodeScan e
+  Repeat 0.. e -> f by #13 -> #14 AS #31
+    Expand (#13)-[#12 :R]->(#14)
+  DistinctEdges #31
+  Extend path[e, #31, f] AS #30
+DistinctEdges #30
+SelectPaths #32 shortest 2 walk
+  NodeScan g
+  Repeat 0.. g -> h by #18 -> #19 AS #33
+    Expand (#18)-[#17 :R]->(#19)
+  DistinctEdges #33
+  Extend path[g, #33, h] AS #32
+DistinctEdges #32
+SelectPaths #34 shortest $k groups walk
+  NodeScan i
+  Repeat 0.. i -> j by #23 -> #24 AS #35
+    Expand (#23)-[#22 :R]->(#24)
+  DistinctEdges #35
+  Extend path[i, #35, j] AS #34
+DistinctEdges #34
+Project 1 AS one
+Return one
+====
+MATCH (a)~[r]~(b)<~[s]~(c)~[t]~>(d)<-[u]->(e)-[v]-(f) RETURN 1 AS one
+----
+NodeScan a
+Expand (a)~[r]~(b)
+Expand (b)<~[s]~(c)
+Expand (c)~[t]~>(d)
+Expand (d)<-[u]->(e)
+Expand (e)-[v]-(f)
+DistinctEdges r, s, t, u, v
+Project 1 AS one
+Return one
+====
+MATCH (a:%&!A)-[r:!(A|B)&C]->(:(A|B)&C) RETURN a
+----
+NodeScan a :%&!A
+Expand (a)-[r :!(A|B)&C]->(#2 :(A|B)&C)
+Project a
+Return a
+====
+MATCH (a)-[r]->(b) RETURN r IS DIRECTED AS a, a IS NOT SOURCE OF r AS b, b IS DESTINATION OF r AS c, a IS LABELED A AS d, a.x IS NULL AS e, a.x IS TYPED INT NOT NULL AS f, a.x :: STRING AS g, a.x IS NFC NORMALIZED AS h, a.b IS TRUE AS i, a.b IS NOT FALSE AS j, a.b IS UNKNOWN AS k
+----
+NodeScan a#0
+Expand (a#0)-[r]->(b#2)
+Project r IS DIRECTED AS a#3, a#0 IS NOT SOURCE OF r AS b#4, b#2 IS DESTINATION OF r AS c, a#0 IS LABELED A AS d, a#0.x IS NULL AS e, a#0.x IS TYPED INT NOT NULL AS f, CAST(a#0.x AS STRING) AS g, a#0.x IS NFC NORMALIZED AS h, a#0.b IS TRUE AS i, a#0.b IS NOT FALSE AS j, a#0.b IS UNKNOWN AS k
+Return a#3 AS a, b#4 AS b, c, d, e, f, g, h, i, j, k
+====
+MATCH (n) RETURN n.x - 1 / 2 % 3 ^ 4 AS a, 'a' || 'b' <> 'c' AS b, n.x <= 1 OR n.x >= 2 XOR n.x < 3 AS c, n.x IN [1, 2] AS d, n.s STARTS WITH 'a' AS e, n.s ENDS WITH 'b' AS f, n.s CONTAINS 'c' AS g, n.s =~ 'd' AS h, -n.x AS i, NOT n.b AS j
+----
+NodeScan n
+Project n.x - ((1 / 2) % (3 ^ 4)) AS a, ('a' || 'b') <> 'c' AS b, (n.x <= 1) OR ((n.x >= 2) XOR (n.x < 3)) AS c, n.x IN [1, 2] AS d, n.s STARTS WITH 'a' AS e, n.s ENDS WITH 'b' AS f, n.s CONTAINS 'c' AS g, n.s =~ 'd' AS h, -n.x AS i, NOT n.b AS j
+Return a, b, c, d, e, f, g, h, i, j
+====
+MATCH (n) RETURN n.l[0] AS a, n.l[1..2] AS b, n.l[..2] AS c, n.l[1..] AS d, n {.a, .*, b: 1} AS e, any(x IN n.l WHERE x > 1) AS f, [x IN n.l WHERE x > 1 | x * 2] AS g, CASE n.x WHEN 1 THEN 'a' ELSE 'b' END AS i, CASE WHEN n.b THEN 1 END AS j, CAST(n.x AS STRING) AS k, LET y = n.x IN y + y END AS l
+----
+NodeScan n
+Project n.l[0] AS a, n.l[1..2] AS b, n.l[..2] AS c, n.l[1..] AS d, {a: n.a, ..n, b: 1} AS e, ANY(x#6 IN n.l WHERE x#6 > 1) AS f, [x#8 IN n.l WHERE x#8 > 1 | x#8 * 2] AS g, CASE n.x WHEN _ = 1 THEN 'a' ELSE 'b' END AS i, CASE WHEN n.b THEN 1 END AS j, CAST(n.x AS STRING) AS k, LET n.x AS y IN y + y END AS l
+Return a, b, c, d, e, f, g, i, j, k, l
+====
+RETURN NULL AS a, 1.5 AS b, X'0AFF' AS c, DATE '2020-01-01' AS d, TRUE AS e, 'it''s' AS f, $p AS g, VALUE { RETURN 1 AS x } AS h, EXISTS { MATCH (n) } AS i
+----
+Project NULL AS a, 1.5 AS b, X'0AFF' AS c, DATE '2020-01-01' AS d, TRUE AS e, 'it\'s' AS f, $p AS g, VALUE @2.x AS h, EXISTS @4 AS i
+  @2:
+    Project 1 AS x
+  @4:
+    NodeScan n
+Return a, b, c, d, e, f, g, h, i
+====
+RETURN 1 AS x INTERSECT ALL RETURN 2 AS x
+----
+|
+  Project 1 AS x#0
+Intersect all x#2 = x#0 | x#1
+  Project 2 AS x#1
+Return x#2 AS x
+====
+RETURN 1 AS x OTHERWISE RETURN 2 AS x
+----
+|
+  Project 1 AS x#0
+Otherwise x#2 = x#0 | x#1
+  Project 2 AS x#1
+Return x#2 AS x
+====
+RETURN 1 AS x EXCEPT RETURN 2 AS x
+----
+|
+  Project 1 AS x#0
+Except x#2 = x#0 | x#1
+  Project 2 AS x#1
+Return x#2 AS x
+====
+MATCH (n) RETURN n.a AS a, count(DISTINCT n.b) AS b, collect(n.c) AS c ORDER BY a DESC NULLS LAST, b ASC NULLS FIRST SKIP 1 LIMIT $l
+----
+NodeScan n
+Aggregate by n.a AS #4: count(distinct n.b) AS #5, collect(n.c) AS #6
+Project #4 AS a, #5 AS b, #6 AS c
+Sort a desc nulls last, b nulls first
+Skip 1
+Limit $l
+Return a, b, c
+====
+FOR x IN [1, 2] WITH OFFSET i FOR y IN [3] WITH ORDINALITY o RETURN x, i, y, o
+----
+Unnest [1, 2] AS x at i from 0
+Unnest [3] AS y at o from 1
+Project x, i, y, o
+Return x, i, y, o
+====
+OPTIONAL CALL a.b(1, 2) YIELD c AS d RETURN d
+----
+Call optional a.b(1, 2) yield c AS d
+Project d
+Return d
+====
+MATCH (n) CALL (n) { INSERT (n)-[:R]->(m) } CALL (n) { MATCH (n)-->(k) RETURN k } RETURN k
+----
+NodeScan n
+Apply unit
+  Create (m), (n)-[#2:R]->(m)
+Apply k
+  Expand (n)-[#4]->(k)
+  Project k
+Project k
+Return k
+====
+MERGE (n:A {id: 1}) ON CREATE SET n.a = 1, n += {b: 2} ON MATCH SET n:B, n = {c: 3}
+----
+Merge n else create (n:A {id: 1}) on create set n.a = 1, n += {b: 2} on match set n:B, n = {c: 3}
+  NodeScan n :A
+  Filter n.id = 1
+====
+MATCH (n) SET n['a'] = 1 REMOVE n.b, n:A DETACH DELETE n
+----
+NodeScan n
+Set n['a'] = 1
+Remove n.b, n:A
+Delete detach n
+====
+MATCH (a) (((x)-[:A]->(y)) | ((x)<-[:B]-(y))) (b) RETURN a, b
+----
+NodeScan a
+Extend a AS #10
+Branch distinct
+  |
+    Extend #10 AS #5
+    Extend #5 AS x
+    Expand (x)-[#4 :A]->(y)
+    Extend y AS #6
+    Extend path[x, #4, y] AS #13
+    Extend #6 AS #11
+    Extend path[#5, #13, #6] AS #12
+  |
+    Extend #10 AS #8
+    Extend #8 AS x
+    Expand (x)<-[#7 :B]-(y)
+    Extend y AS #9
+    Extend path[x, #7, y] AS #14
+    Extend #9 AS #11
+    Extend path[#8, #14, #9] AS #12
+Extend #11 AS b
+Extend path[#10, #12, #11] AS #15
+DistinctEdges #12
+Project a, b
+Return a, b
+====
+GRAPH g = CURRENT_GRAPH TABLE t = { RETURN 1 AS x } VALUE v = 1 RETURN v
+----
+Extend GRAPH CURRENT_GRAPH AS g
+Extend TABLE @3(x) AS t
+  @3:
+    Project 1 AS x
+Extend 1 AS v
+Project v
+Return v
+====
+RETURN normalize('a', NFKC) AS a, normalize('b') AS b, TIME '10:00' AS c, DURATION 'P1D' AS d, TIMESTAMP '2020-01-01T10:00' AS e, trim(LEADING 'x' FROM 'xa') AS f, trim(FROM ' a') AS g
+----
+Project normalize('a', 'NFKC') AS a, normalize('b') AS b, TIME '10:00' AS c, DURATION 'P1D' AS d, DATETIME '2020-01-01T10:00' AS e, trim('xa', 'x', 'LEADING') AS f, trim(' a', ' ', 'BOTH') AS g
+Return a, b, c, d, e, f, g
+====
+INSERT (a)-[r]->(b)~[s:A&B]~(c)
+----
+Create (a), (b), (a)-[r]->(b), (c), (b)~[s:A:B]~(c)
+====
+RETURN 1.5M AS a, -7_0m AS b, 1e3M AS c, 1.5f AS d, 7d AS e, CAST(1 AS CHAR) AS f, CAST(1 AS CHAR(3)) AS g, CAST(1 AS VARCHAR(3)) AS h
+----
+Project 1.5M AS a, -70M AS b, 1e3M AS c, 1.5 AS d, 7.0 AS e, CAST(1 AS STRING(1, 1)) AS f, CAST(1 AS STRING(3, 3)) AS g, CAST(1 AS STRING(3)) AS h
+Return a, b, c, d, e, f, g, h
+====
+CREATE GRAPH TYPE t AS {(a:A => :B {x INT}), (b:A&B), (:C =>), ( => :D), UNDIRECTED EDGE e (a)~[:R]~(b), UNDIRECTED EDGE f, EDGE g (b)<-[:R => :S]-(a), DIRECTED EDGE TYPE h CONNECTING (a -> b)}
+----
+CreateGraphType t {(a:A => :B {x :: INT}), (b:A&B), (:C => ), ( => :D), (a)~[e:R]~(b), ()~[f]~(), (a)-[g:R => :S]->(b), (a)-[h]->(b)}
+====
+CREATE GRAPH TYPE t AS {(a:A), DIRECTED EDGE e (a)~[:R]~(a)}
+----
+no plan: the query has errors
+====
+CREATE GRAPH TYPE t AS {(a:A), UNDIRECTED EDGE e CONNECTING (a -> a)}
+----
+no plan: the query has errors
+====
+MATCH (n) LET a = n.a RETURN a, CASE a WHEN 1 THEN count(*) ELSE a END AS b, [a, sum(n.x)][0..a] AS c, LET k = a IN k + max(n.x) END AS d
+----
+NodeScan n
+Extend n.a AS a
+Aggregate by a: count(*) AS #6, sum(n.x) AS #7, max(n.x) AS #8
+Project a, CASE a WHEN _ = 1 THEN #6 ELSE a END AS b, [a, #7][0..a] AS c, LET a AS k IN k + #8 END AS d
+Return a, b, c, d

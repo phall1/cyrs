@@ -1,85 +1,17 @@
-# mutants.toml — cargo-mutants workspace configuration (spec §17.8)
+# Mutation testing (spec 0001 §17.8), run weekly by .github/workflows/weekly.yml.
 #
-# HOW TO RUN LOCALLY
-# ------------------
-# Install (once):
-#   cargo install cargo-mutants --locked
-#
-# List mutants that *would* be generated (fast, no compilation):
-#   cargo mutants --list
-#
-# Run against a single library crate:
 #   cargo mutants --package cyrs-sema
-#   cargo mutants --package cyrs-hir
-#   cargo mutants --package cyrs-syntax
-#   cargo mutants --package cyrs-plan
 #
-# Run with JSON output for offline triage:
-#   cargo mutants --package cyrs-sema --json-output out.json --no-shuffle
-#
-# HOW THRESHOLDS ARE ENFORCED IN CI
-# ----------------------------------
-# The weekly `.github/workflows/mutants.yml` workflow runs a matrix job
-# per library crate and fails the job when the measured kill rate falls
-# below the §17.8 floor:
-#
-#   cyrs-sema   ≥ 90%
-#   cyrs-hir    ≥ 90%
-#   cyrs-syntax ≥ 85%
-#   cyrs-plan   ≥ 80%
-#
-# Surviving mutants are not silently ignored: each is either converted
-# into a test or explicitly annotated with `#[mutants::skip]` and a
-# justification comment explaining why it is an equivalent mutant.
-#
-# Binaries (cyrs-cli, cyrs-lsp, cyrs-agent) are excluded from
-# mutation testing because they contain only thin-shell wiring whose
-# correctness is covered by integration tests (§17.11).
+# A mutant that survives becomes a test, or gets `#[mutants::skip]` and a
+# reason why it changes nothing.
 
-# ── Scope ──────────────────────────────────────────────────────────────────
-#
-# Only mutate the four library crates named in §17.8.  Everything else
-# (binaries, the meta-crate, testkit, db, schema, fmt, diag, ast, tck)
-# is omitted because the spec does not assign it a kill-rate target.
+# The crates with a required kill rate.
 examine_globs = [
     "crates/cyrs-syntax/src/**/*.rs",
     "crates/cyrs-hir/src/**/*.rs",
     "crates/cyrs-sema/src/**/*.rs",
     "crates/cyrs-plan/src/**/*.rs",
 ]
-
-# ── Exclusions ─────────────────────────────────────────────────────────────
-#
-# Patterns matched against the relative file path of each mutant source.
-# We exclude:
-#   - test modules (the mutant runner compiles tests; mutating them is noise)
-#   - bench / criterion harness files
-#   - insta snapshot review helpers (generated content)
-#   - build-script and generated code
-#   - fuzz targets (live under fuzz/, already excluded by examine_globs,
-#     but belt-and-suspenders)
-exclude_re = [
-    # test files and inline #[cfg(test)] modules
-    "#\\[cfg\\(test\\)\\]",
-    "/tests/",
-    "_test\\.rs$",
-    "tests\\.rs$",
-    # benchmarks
-    "/benches/",
-    "_bench\\.rs$",
-    # insta snapshots (generated; mutating them adds no signal)
-    "/snapshots/",
-    # fuzz targets
-    "/fuzz/",
-    # generated code stubs (ungrammar codegen output)
-    "generated\\.rs$",
-    "\\.generated\\.rs$",
-]
-
-# ── Performance ────────────────────────────────────────────────────────────
-#
-# Mutants make the test suite run more slowly because each mutant requires
-# a full compilation + test run.  A multiplier of 2 gives the mutated
-# test suite twice the normal wall-clock budget before it is declared a
-# timeout (a missed kill rather than a test failure — still reported).
+# Each layer is tested by the ones above it too.
+test_package = ["cyrs-syntax", "cyrs-hir", "cyrs-sema", "cyrs-plan", "cyrs-fmt", "cyrs-tck"]
 timeout_multiplier = 2.0

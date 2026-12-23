@@ -1,3 +1,0 @@
-error[E0083]: expected pattern after INSERT
- --> insert_missing_pattern.cypher:7
-

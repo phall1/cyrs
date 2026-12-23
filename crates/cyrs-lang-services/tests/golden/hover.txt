@@ -1,0 +1,128 @@
+// hover
+MA‸TCH (n) RETURN n
+----
+`MATCH` 0..5
+**MATCH**: find every place a pattern occurs in the graph.
+====
+// hover
+MATCH (n) ‸ RETURN n
+----
+`` 10..10
+====
+// hover
+MATCH (n)-[e]->() RETURN n‸
+----
+`n` 25..26
+**variable** `n` (Node)
+====
+// hover
+MATCH (n:Person|Robot) RETURN ‸n
+----
+`n` 30..31
+**variable** `n` (Node)
+
+labelled `Person` or `Robot`
+====
+// hover
+MATCH (a)-[e:KNOWS]->*(b) RETURN ‸e
+----
+`e` 33..34
+**variable** `e` (Relationship)
+
+a list, one per repetition, outside the repeated pattern
+====
+// hover
+OPTIONAL MATCH p = (a)-->(b) RETURN ‸p
+----
+`p` 36..37
+**variable** `p` (Path)
+====
+// hover
+MATCH (a) WITH a.x + 1.5 AS y, 'a' AS z RETURN z‸
+----
+`z` 47..48
+**variable** `z` (String)
+====
+// hover schema
+MATCH (n:Per‸son) RETURN n
+----
+`Person` 9..15
+**label** `Person`
+
+- `name`: String (required)
+- `age`: Int
+====
+// hover schema
+MATCH (n)-[:‸KNOWS]->() RETURN n
+----
+`KNOWS` 12..17
+**relationship type** `KNOWS`
+
+`(:Person)-[:KNOWS]->(:Person)`
+
+- `since`: Date
+====
+// hover
+MATCH (n:Per‸son) RETURN n
+----
+`Person` 9..15
+**label** `Person`
+====
+// hover schema
+MATCH (n:Person) RETURN n.a‸ge
+----
+`age` 26..29
+**property** `age`: Int
+====
+// hover schema
+MATCH (n:Person) RETURN n.nope‸
+----
+`` 30..30
+====
+// hover
+RETURN $‸x
+----
+`$x` 7..9
+**parameter** `$x`
+====
+// hover
+RETURN sub‸string('a', 1)
+----
+`substring` 7..16
+```cypher
+substring(original: String, start: Int, length?: Int)
+```
+====
+// hover
+RETURN COU‸NT(*)
+----
+`COUNT` 7..12
+```cypher
+count(x: Any)
+```
+====
+// hover schema
+RETURN my.f‸n(1)
+----
+`fn` 10..12
+```cypher
+my.fn(x: Any, ...rest: Any) :: Int
+```
+====
+// hover schema
+CALL db.la‸bels('x') YIELD label RETURN label
+----
+`labels` 8..14
+```cypher
+db.labels(prefix: Any) :: (label: Any)
+```
+====
+// hover
+MATCH (n) RETURN n.match‸
+----
+`` 24..24
+====
+// hover
+RETURN 1‸
+----
+`` 8..8

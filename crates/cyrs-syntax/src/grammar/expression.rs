@@ -13,19 +13,20 @@ use crate::parser::{CompletedMarker, Parser, syntax_codes as sc};
 use super::pattern::{self, PatternContext};
 use super::{catalog, clause, program, types};
 
-/// Binding powers. Left-associative operators bind their right side one
-/// tighter.
+/// Binding powers. All operators are left-associative: they bind their right
+/// side one tighter.
 mod bp {
     pub(super) const OR: u8 = 2;
     pub(super) const XOR: u8 = 4;
     pub(super) const AND: u8 = 6;
     pub(super) const NOT: u8 = 8;
     pub(super) const COMPARE: u8 = 10;
-    pub(super) const CONCAT: u8 = 12;
-    pub(super) const ADD: u8 = 14;
-    pub(super) const MULTIPLY: u8 = 16;
-    pub(super) const POWER: u8 = 18;
-    pub(super) const SIGN: u8 = 20;
+    pub(super) const PREDICATE: u8 = 12;
+    pub(super) const CONCAT: u8 = 14;
+    pub(super) const ADD: u8 = 16;
+    pub(super) const MULTIPLY: u8 = 18;
+    pub(super) const POWER: u8 = 20;
+    pub(super) const SIGN: u8 = 22;
 }
 
 /// Parse an expression, or report `code` when none starts here.
@@ -60,7 +61,14 @@ fn operators(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
     };
     loop {
         if matches!(p.current(), IS_KW | DOUBLE_COLON) {
-            if bp::COMPARE < min {
+            let after_not = p.nth(1 + usize::from(p.nth(1) == NOT_KW));
+            // `a = b IS NULL` compares with `b IS NULL`, but `a = b IS TRUE`
+            // tests the comparison.
+            let power = match after_not {
+                TRUE_KW | FALSE_KW | UNKNOWN_KW if p.at(IS_KW) => bp::COMPARE,
+                _ => bp::PREDICATE,
+            };
+            if power < min {
                 return Some(lhs);
             }
             let m = lhs.precede(p);
@@ -78,21 +86,26 @@ fn operators(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
             lhs = m.complete(p, kind);
             continue;
         }
-        let Some((power, right, node)) = infix(p.current()) else {
+        let Some((power, node)) = infix(p.current()) else {
             return Some(lhs);
         };
-        if power < min || (p.no_in && p.at(IN_KW)) {
+        if power < min || (p.context.no_in && p.at(IN_KW)) {
             return Some(lhs);
         }
+        let op = p.current();
         let m = lhs.precede(p);
         infix_operator(p);
-        if expr_bp(p, right).is_none() {
+        if expr_bp(p, power + 1).is_none() {
             p.error(
                 sc::EXPECTED_BINOP_RHS,
                 "expected right-hand side of binary expression",
             );
         }
-        lhs = m.complete(p, node);
+        lhs = if matches!(op, AND_KW | OR_KW | XOR_KW) {
+            m.complete_logic(p, node)
+        } else {
+            m.complete(p, node)
+        };
     }
 }
 
@@ -104,24 +117,21 @@ fn prefix_power(kind: SyntaxKind) -> Option<u8> {
     }
 }
 
-/// Left power, right power, node kind.
-fn infix(kind: SyntaxKind) -> Option<(u8, u8, SyntaxKind)> {
-    let (power, node) = match kind {
+fn infix(kind: SyntaxKind) -> Option<(u8, SyntaxKind)> {
+    Some(match kind {
         OR_KW => (bp::OR, BINARY_EXPR),
         XOR_KW => (bp::XOR, BINARY_EXPR),
         AND_KW => (bp::AND, BINARY_EXPR),
         EQ | NEQ | BANG_EQ | LT | LE | GT | GE => (bp::COMPARE, BINARY_EXPR),
-        REGEX_EQ => (bp::COMPARE, REGEX_MATCH_EXPR),
-        IN_KW => (bp::COMPARE, IN_EXPR),
-        STARTS_KW | ENDS_KW | CONTAINS_KW => (bp::COMPARE, STRING_OP_EXPR),
+        REGEX_EQ => (bp::PREDICATE, REGEX_MATCH_EXPR),
+        IN_KW => (bp::PREDICATE, IN_EXPR),
+        STARTS_KW | ENDS_KW | CONTAINS_KW => (bp::PREDICATE, STRING_OP_EXPR),
         CONCAT => (bp::CONCAT, BINARY_EXPR),
         PLUS | MINUS => (bp::ADD, BINARY_EXPR),
         STAR | SLASH | PERCENT | DIV_KW => (bp::MULTIPLY, BINARY_EXPR),
-        // Right-associative.
-        CARET => return Some((bp::POWER, bp::POWER, BINARY_EXPR)),
+        CARET => (bp::POWER, BINARY_EXPR),
         _ => return None,
-    };
-    Some((power, power + 1, node))
+    })
 }
 
 fn infix_operator(p: &mut Parser<'_>) {
@@ -198,12 +208,18 @@ fn is_predicate(p: &mut Parser<'_>) -> SyntaxKind {
 pub(crate) fn nth_operand(p: &Parser<'_>, n: usize) -> bool {
     let kind = p.nth(n);
     p.nth_free_name(n)
+        // Among these are `CURRENT_DATE` and `SESSION_USER`.
+        || kind == IDENT
         || kind.is_literal()
         || matches!(
             kind,
             L_PAREN | L_BRACK | L_BRACE | NULL_KW | TRUE_KW | FALSE_KW | CASE_KW
         )
-        || (p.nth_name(n) && matches!(p.nth(n + 1), L_PAREN | L_BRACK | L_BRACE | STRING_LITERAL))
+        || (p.nth_name(n)
+            && !clause::CLAUSE_START.contains(kind)
+            && matches!(p.nth(n + 1), L_PAREN | L_BRACK | L_BRACE))
+        || (p.nth(n + 1) == STRING_LITERAL
+            && matches!(kind, DATE_KW | DATETIME_KW | TIME_KW | TIMESTAMP_KW | DURATION_KW))
         || (kind == LET_KW && p.nth_name(n + 1))
 }
 
@@ -222,7 +238,12 @@ pub(crate) fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             }
             L_PAREN if callable => call(p, lhs, callee),
             L_BRACK => index_or_slice(p, lhs),
-            L_BRACE if !p.no_brace => map_projection(p, lhs),
+            L_BRACE
+                if (!p.context.no_brace || callee == RECORD_KW && callable)
+                    && !block_follows(p, 0) =>
+            {
+                map_projection(p, lhs)
+            }
             COLON => {
                 let m = lhs.precede(p);
                 pattern::label_expr(p, LABEL_EXPR);
@@ -247,7 +268,7 @@ fn atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         L_PAREN => return Some(paren_expr(p)),
         L_BRACK => return Some(list(p)),
         L_BRACE => return Some(map_literal(p)),
-        CASE_KW => return Some(case_expr(p)),
+        CASE_KW => return Some(p.bracketed(case_expr)),
         _ => return None,
     };
     let m = p.start();
@@ -267,12 +288,14 @@ fn named_atom(p: &mut Parser<'_>) -> CompletedMarker {
         }
         DATE_KW | DATETIME_KW | TIME_KW | TIMESTAMP_KW | DURATION_KW if next == STRING_LITERAL => {
             let m = p.start();
-            p.bump_any();
+            p.bump_keyword();
             p.bump(STRING_LITERAL);
             return m.complete(p, TYPED_TEMPORAL_LITERAL);
         }
         CAST_KW if next == L_PAREN => return cast(p),
-        LET_KW if p.nth_name(1) && (p.nth(2) == EQ || next == VALUE_KW) => return let_expr(p),
+        LET_KW if p.nth_name(1) && (p.nth(2) == EQ || next == VALUE_KW) => {
+            return p.bracketed(let_expr);
+        }
         VALUE_KW if next == L_BRACE && block_follows(p, 1) => {
             let m = p.start();
             p.bump(VALUE_KW);
@@ -309,18 +332,41 @@ fn named_atom(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 /// `{` that opens a procedure body: it holds a statement, not map items.
-fn block_follows(p: &Parser<'_>, n: usize) -> bool {
+pub(crate) fn block_follows(p: &Parser<'_>, n: usize) -> bool {
     program::nth_statement_start(p, n + 1) && !matches!(p.nth(n + 2), COLON | COMMA)
+}
+
+/// Nothing follows the group `n` tokens ahead that could be a query.
+pub(crate) fn ends_statement(p: &Parser<'_>, n: usize) -> bool {
+    p.after_group(n).is_none_or(|end| {
+        matches!(
+            p.nth(end),
+            EOF | SEMI
+                | R_BRACE
+                | R_PAREN
+                | NEXT_KW
+                | UNION_KW
+                | EXCEPT_KW
+                | INTERSECT_KW
+                | OTHERWISE_KW
+        )
+    })
 }
 
 /// `LIST []` or `LIST [a, b]`; one element could be an index instead.
 fn at_enumeration(p: &Parser<'_>) -> bool {
-    let mut n = 2;
+    p.nth(2) == R_BRACK || has_comma(p, 2)
+}
+
+/// Whether there is a comma between the token `n` ahead and the end of the
+/// list it is in.
+fn has_comma(p: &Parser<'_>, mut n: usize) -> bool {
     loop {
         n = match p.nth(n) {
-            R_BRACK => return n == 2,
             COMMA => return true,
-            DOT_DOT | EOF => return false,
+            // `[TABLE ../t, 1]`
+            DOT_DOT if p.nth(n + 1) == SLASH => n + 1,
+            R_BRACK | DOT_DOT | EOF => return false,
             L_PAREN | L_BRACK | L_BRACE => match p.after_group(n) {
                 Some(after) => after,
                 None => return false,
@@ -331,7 +377,17 @@ fn at_enumeration(p: &Parser<'_>) -> bool {
 }
 
 /// An object reference follows `GRAPH` or `TABLE`, so it is not a variable.
-fn object_follows(p: &Parser<'_>, n: usize) -> bool {
+pub(crate) fn object_follows(p: &Parser<'_>, n: usize) -> bool {
+    // `PROPERTY GRAPH` and `BINDING TABLE` cannot be anything else, except
+    // in `VALUE a = x IS SOURCE OF property GRAPH g TYPED …`.
+    if n > 1 {
+        return !(p.nth_free_name(n) && types::nth_annotation(p, n + 1, p.nth(n - 1)));
+    }
+    // `VALUE v = GRAPH TABLE t = …`: the next definition.
+    if program::binding_keywords(p, n).is_some() {
+        return false;
+    }
+    let queried = p.context.in_definition || p.context.in_from;
     match p.nth(n) {
         DOT_DOT
         | SUBST_PARAM
@@ -343,8 +399,21 @@ fn object_follows(p: &Parser<'_>, n: usize) -> bool {
         | CURRENT_PROPERTY_GRAPH_KW
         | VARIABLE_KW => true,
         DOT => p.nth(n + 1) == SLASH,
-        L_BRACE => block_follows(p, n),
-        L_BRACK => false,
+        // `TABLE /a/b t`; without the last name it is a division.
+        SLASH => {
+            let mut at = n + 1;
+            let segment = |at| catalog::nth_segment(p, at) && !catalog::nth_operand(p, at);
+            while segment(at) && p.nth(at + 1) == SLASH {
+                at += 2;
+            }
+            let named = segment(at) && catalog::nth_segment(p, at + 1);
+            named || p.nth(at) == SLASH
+        }
+        // The last block after a definition or `FROM` is the query itself.
+        L_BRACE if queried && ends_statement(p, n) => false,
+        L_BRACE => p.nth(n + 1) == R_BRACE || block_follows(p, n),
+        // One element could be an index instead.
+        L_BRACK => p.nth(n + 1) == R_BRACK || has_comma(p, n + 1),
         _ => nth_operand(p, n),
     }
 }
@@ -358,7 +427,9 @@ fn object_expr(p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
     if p.at(L_BRACE) && block_follows(p, 0) {
         program::block(p);
     } else {
+        let saved = std::mem::replace(&mut p.context.in_object, true);
         catalog::object_ref(p);
+        p.context.in_object = saved;
     }
     m.complete(p, kind)
 }
@@ -409,9 +480,9 @@ fn let_expr(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 fn expr_without_in(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    let saved = std::mem::replace(&mut p.no_in, true);
+    let saved = std::mem::replace(&mut p.context.no_in, true);
     let out = expr(p);
-    p.no_in = saved;
+    p.context.no_in = saved;
     out
 }
 
@@ -441,6 +512,8 @@ fn at_pattern_predicate(p: &Parser<'_>) -> bool {
     let filler = 1 + usize::from(p.nth_name(1));
     match p.nth(filler) {
         R_PAREN | COLON if filler == 1 => true,
+        // `(TABLE { … }) - …`
+        L_BRACE if block_follows(p, filler) => false,
         R_PAREN | COLON | L_BRACE | WHERE_KW | IS_KW => p
             .after_group(0)
             .is_some_and(|end| pattern::edge_follows(p, end)),
@@ -523,7 +596,8 @@ fn list(p: &mut Parser<'_>) -> CompletedMarker {
     if at_pattern_comprehension(p) {
         return pattern_comprehension(p);
     }
-    if p.nth_name(1) && p.nth(2) == IN_KW {
+    // `[x IN xs, 1]` is a list whose first element is a test.
+    if p.nth_name(1) && p.nth(2) == IN_KW && !has_comma(p, 3) {
         return list_comprehension(p);
     }
     let m = p.start();
@@ -559,7 +633,7 @@ fn list_comprehension(p: &mut Parser<'_>) -> CompletedMarker {
     p.bracketed(|p| {
         p.name(sc::EXPECTED_IDENT, "expected iteration variable");
         p.bump(IN_KW);
-        p.no_pipe = true;
+        p.context.no_pipe = true;
         required(
             p,
             sc::EXPECTED_LIST_ELEM,
@@ -619,7 +693,7 @@ fn pattern_comprehension(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(L_BRACK);
     p.bracketed(|p| {
-        p.no_pipe = true;
+        p.context.no_pipe = true;
         pattern::pattern(p, PatternContext::Expression);
         if p.at(WHERE_KW) {
             clause::where_clause(p);
@@ -741,7 +815,7 @@ fn map_projection_item(p: &mut Parser<'_>) {
             );
         }
     } else if p.at_key() {
-        p.bump_any();
+        p.bump_name();
         p.expect(
             COLON,
             sc::EXPECTED_COLON_MAP_PROJECTION,
@@ -884,8 +958,9 @@ fn call(p: &mut Parser<'_>, lhs: CompletedMarker, callee: SyntaxKind) -> Complet
         if callee == TRIM_KW {
             return trim_arguments(p);
         }
+        let quantified = p.position();
         clause::set_quantifier(p);
-        if !p.at(R_PAREN) {
+        if !p.at(R_PAREN) || p.position() > quantified {
             let args = p.start();
             p.comma_list(|p| {
                 if p.at(STAR) && p.nth(1) == R_PAREN {
@@ -916,14 +991,15 @@ fn call(p: &mut Parser<'_>, lhs: CompletedMarker, callee: SyntaxKind) -> Complet
 fn trim_arguments(p: &mut Parser<'_>) {
     let args = p.start();
     let side = matches!(p.current(), LEADING_KW | TRAILING_KW | BOTH_KW)
-        && (p.nth(1) == FROM_KW || nth_operand(p, 1) || matches!(p.nth(1), PLUS | MINUS));
+        && (p.nth(1) == FROM_KW || nth_operand(p, 1) || matches!(p.nth(1), PLUS | MINUS | NOT_KW));
     if side {
         p.bump_keyword();
     }
     if !p.at(FROM_KW) {
         required(p, sc::EXPECTED_CALL_ARG, "expected function argument");
     }
-    if p.eat(FROM_KW) {
+    if side || p.at(FROM_KW) {
+        p.expect(FROM_KW, sc::EXPECTED_CALL_ARG, "expected FROM and a string");
         required(p, sc::EXPECTED_CALL_ARG, "expected a string after FROM");
     }
     while p.eat(COMMA) {
@@ -931,7 +1007,3 @@ fn trim_arguments(p: &mut Parser<'_>) {
     }
     args.complete(p, ARG_LIST);
 }
-
-#[cfg(test)]
-#[path = "expression_tests.rs"]
-mod tests;

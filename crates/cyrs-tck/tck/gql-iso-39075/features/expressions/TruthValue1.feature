@@ -25,7 +25,6 @@
 Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
 
   # ISO/IEC 39075:2024 §20.1 — `<expr> IS TRUE`.
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [1] IS TRUE on a property
     Given an empty graph
     When executing query:
@@ -37,7 +36,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.1 — `<expr> IS FALSE`.
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [2] IS FALSE on a property
     Given an empty graph
     When executing query:
@@ -51,7 +49,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
   # ISO/IEC 39075:2024 §20.1 — `<expr> IS UNKNOWN` (the GQL-distinct
   # truthValue tail; openCypher v9 has no surface for it because its
   # boolean logic is two-valued).
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [3] IS UNKNOWN on a property
     Given an empty graph
     When executing query:
@@ -63,7 +60,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
     Then no side effects
 
   # ISO/IEC 39075:2024 §20.1 — negated forms.
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [4] IS NOT TRUE on a property
     Given an empty graph
     When executing query:
@@ -74,7 +70,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
       """
     Then no side effects
 
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [5] IS NOT FALSE on a property
     Given an empty graph
     When executing query:
@@ -85,7 +80,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
       """
     Then no side effects
 
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,simpleMatchStatement,matchStatement
   Scenario: [6] IS NOT UNKNOWN on a property
     Given an empty graph
     When executing query:
@@ -98,7 +92,6 @@ Feature: TruthValue1 - GQL truth-value predicate (IS TRUE / FALSE / UNKNOWN)
 
   # ISO/IEC 39075:2024 §20.1 — the predicate composes with the rest of
   # the boolean expression algebra (`AND`, `OR`).
-  @covers:truthValue,returnStatement,returnStatementBody,returnItemList,returnItem,searchCondition,simpleMatchStatement,matchStatement
   Scenario: [7] truthValue predicate composed with AND
     Given an empty graph
     When executing query:

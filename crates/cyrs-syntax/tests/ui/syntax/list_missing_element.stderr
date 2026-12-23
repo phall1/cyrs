@@ -1,3 +1,0 @@
-error[E0047]: expected expression in list literal
- --> list_missing_element.cypher:8
-

@@ -16,6 +16,7 @@
 use text_size::{TextRange, TextSize};
 
 use crate::SyntaxKind;
+#[allow(clippy::enum_glob_use)]
 use crate::SyntaxKind::*;
 use crate::kind::{KeywordClass, keyword};
 use crate::parser::{SyntaxError, syntax_codes as sc};
@@ -160,8 +161,7 @@ impl Lexer<'_> {
         self.pos += 1;
         match b {
             b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C | 0x1C..=0x1F => self.whitespace(),
-            b'\'' | b'"' => self.quoted(b, true),
-            b'`' => self.quoted(b, true),
+            b'\'' | b'"' | b'`' => self.quoted(b, true),
             b'@' if matches!(self.peek(0), b'\'' | b'"' | b'`') => {
                 let quote = self.peek(0);
                 self.pos += 1;
@@ -206,6 +206,8 @@ impl Lexer<'_> {
             b'|' => PIPE,
             b'-' if self.eat(b'>') => ARROW_R,
             b'-' => MINUS,
+            // `a<-1` compares; what an arrow points from is in brackets.
+            b'<' if self.peek(0) == b'-' && starts_operand(self.peek(1)) => LT,
             b'<' if self.eat(b'-') => ARROW_L,
             b'<' if self.eat(b'=') => LE,
             b'<' if self.eat(b'>') => NEQ,
@@ -278,13 +280,18 @@ impl Lexer<'_> {
         BLOCK_COMMENT
     }
 
-    /// `)--(` and `)-->(`, with `pos` on the second dash.
+    /// `--` starts a comment in GQL and is an edge in Cypher. After a node it
+    /// is an edge if it points somewhere, a node or quantifier follows, or
+    /// nothing does. `pos` is on the second dash.
     fn at_cypher_edge(&self) -> bool {
-        if self.prev != R_PAREN {
-            return false;
-        }
-        let rest = self.src[self.pos + 1..].trim_start_matches('>');
-        rest.trim_start().starts_with('(')
+        let rest = &self.src[self.pos + 1..];
+        self.prev == R_PAREN
+            && (rest.starts_with('>')
+                || rest.trim_start().starts_with(['(', '{'])
+                || rest
+                    .lines()
+                    .next()
+                    .is_none_or(|line| line.trim().is_empty()))
     }
 
     /// Scan past the closing quote; the opening one is consumed. A doubled
@@ -487,6 +494,13 @@ impl Lexer<'_> {
 
 fn is_unicode_space(c: char) -> bool {
     c.is_whitespace() || c == '\u{180e}'
+}
+
+/// Whether a byte starts a number, name, parameter or string.
+fn starts_operand(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || !byte.is_ascii()
+        || matches!(byte, b'_' | b'$' | b'.' | b'\'' | b'"' | b'`')
 }
 
 #[cfg(test)]

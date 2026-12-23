@@ -1,0 +1,426 @@
+// Quantified edges: one path per number of repetitions
+MATCH (a:Person {name: 'Ann'})-[:KNOWS]->{1,2}(b) RETURN b.name ORDER BY b.name
+----
+b.name
+'Bob'
+'Cid'
+'Dee'
+====
+// Zero repetitions stay where they are
+MATCH (a:Person {name: 'Ann'})-[:KNOWS]->{0,1}(b) RETURN b.name ORDER BY b.name
+----
+b.name
+'Ann'
+'Bob'
+====
+// A question mark leaves its variables null
+MATCH (c:City)-[n:NEAR]->?(x) RETURN c.name, n IS NULL AS none, x.name ORDER BY c.name
+----
+c.name | none | x.name
+'Oslo' | true | 'Oslo'
+'Rome' | true | 'Rome'
+====
+MATCH (a WHERE a.name = 'Dee')-[k:KNOWS]->?(x) RETURN k IS NULL AS none, x.name
+----
+none | x.name
+true | 'Dee'
+====
+// Group variables are lists outside, single elements inside
+MATCH (a:Person {name: 'Ann'}) ((x)-[k:KNOWS]->(y) WHERE x.age > y.age OR k.since = 1){2} (b)
+RETURN b.name, sum(k.since) AS total, collect_list(x.name) AS via
+----
+b.name | total | via
+'Cid' | 3 | ['Ann', 'Bob']
+====
+// Horizontal aggregates in the WHERE clause
+MATCH (a {name: 'Ann'})-[k:KNOWS]->{1,3}(b) WHERE sum(k.since) > 3 RETURN b.name, count(k) AS hops
+ORDER BY hops, b.name
+----
+b.name | hops
+'Dee' | 2
+'Ann' | 3
+====
+MATCH TRAIL (a {name: 'Ann'})-[:KNOWS]->*(b) RETURN b.name, count(*) AS n ORDER BY b.name
+----
+b.name | n
+'Ann' | 2
+'Bob' | 1
+'Cid' | 1
+'Dee' | 1
+====
+MATCH p = ACYCLIC (a {name: 'Ann'})-[:KNOWS]->*(b) RETURN b.name, path_length(p) AS n ORDER BY n, b.name
+----
+b.name | n
+'Ann' | 0
+'Bob' | 1
+'Cid' | 2
+'Dee' | 2
+====
+MATCH p = SIMPLE (a {name: 'Ann'})-[:KNOWS]->+(b) RETURN b.name, path_length(p) AS n ORDER BY n, b.name
+----
+b.name | n
+'Bob' | 1
+'Cid' | 2
+'Dee' | 2
+'Ann' | 3
+====
+MATCH p = ANY SHORTEST (a {name: 'Ann'})-[:KNOWS]->*(b:City|Person) RETURN b.name, path_length(p) AS n
+ORDER BY n, b.name
+----
+b.name | n
+'Ann' | 0
+'Bob' | 1
+'Cid' | 2
+'Dee' | 2
+====
+MATCH p = ALL SHORTEST (a {name: 'Ann'})-[e]-+(b:City) RETURN b.name, path_length(p) AS n ORDER BY b.name
+----
+b.name | n
+'Oslo' | 1
+'Rome' | 2
+====
+MATCH p = SHORTEST 2 TRAIL (a {name: 'Ann'})-[e]-+(b {name: 'Rome'}) RETURN path_length(p) AS n
+----
+n
+2
+3
+====
+MATCH p = SHORTEST 2 TRAIL GROUPS (a {name: 'Ann'})-[e]-+(b {name: 'Rome'}) RETURN path_length(p) AS n
+----
+n
+2
+3
+====
+// Edges do not repeat unless the query says so
+MATCH (a {name: 'Ann'})-[:KNOWS]->*(b) RETURN count(b) AS n
+----
+n
+5
+====
+MATCH REPEATABLE ELEMENTS (a {name: 'Ann'})-[:KNOWS]->{4}(b) RETURN b.name ORDER BY b.name
+----
+b.name
+'Bob'
+====
+// So an unbounded walk could go on for ever
+MATCH REPEATABLE ELEMENTS (a)-[:KNOWS]->*(b) RETURN b
+----
+error: this matches infinitely many paths; add an upper bound, TRAIL or ANY SHORTEST
+====
+MATCH REPEATABLE ELEMENTS (TRAIL (a {name: 'Dee'})-[e]-*(b)) RETURN count(b) AS n
+----
+n
+25
+====
+MATCH REPEATABLE ELEMENTS (a {name: 'Ann'})-[e]->*(b) KEEP ANY SHORTEST RETURN count(b) AS n
+----
+n
+6
+====
+MATCH ANY 2 (a {name: 'Ann'})-[:KNOWS]->+(b {name: 'Ann'}), (a)-[:LIVES_IN]->(c) RETURN c.name
+----
+c.name
+'Oslo'
+====
+MATCH DIFFERENT EDGES (a {name: 'Ann'})-[x:KNOWS]-(b), (c)-[y:KNOWS]-(d {name: 'Bob'}) RETURN count(*) AS n
+----
+n
+5
+====
+MATCH REPEATABLE ELEMENTS (a {name: 'Ann'})-[x:KNOWS]-(b), (c)-[y:KNOWS]-(d {name: 'Bob'}) RETURN count(*) AS n
+----
+n
+6
+====
+// Edge directions
+MATCH (a:City)~[n]~(b) RETURN a.name, b.name ORDER BY a.name
+----
+a.name | b.name
+'Oslo' | 'Rome'
+'Rome' | 'Oslo'
+====
+MATCH (a {name: 'Dee'})<-[x]->(b) RETURN b.name ORDER BY b.name
+----
+b.name
+'Bob'
+'Rome'
+====
+MATCH (a {name: 'Rome'})<~[x]~(b) RETURN b.name ORDER BY b.name
+----
+b.name
+'Dee'
+'Oslo'
+====
+MATCH (a {name: 'Rome'})~(b)<-(c) RETURN c.name
+----
+c.name
+'Ann'
+====
+// Label expressions
+MATCH (n:Person&!Admin) RETURN collect_list(n.name) AS names
+----
+names
+['Ann', 'Cid', 'Dee']
+====
+MATCH (n:(Admin|City)) RETURN collect_list(n.name) AS names
+----
+names
+['Bob', 'Oslo', 'Rome']
+====
+MATCH (n:%) RETURN count(n) AS n
+----
+n
+6
+====
+MATCH (n:!%) RETURN count(n) AS n
+----
+n
+0
+====
+MATCH (a {name: 'Ann'})-[:!KNOWS]->(b) RETURN b.name
+----
+b.name
+'Oslo'
+====
+// A union keeps one of equal rows, a multiset alternation both
+MATCH (a {name: 'Ann'}) (-[:KNOWS]->(b) | -[:!LIVES_IN]->(b)) RETURN b.name
+----
+b.name
+'Bob'
+====
+MATCH (a {name: 'Ann'}) (-[:KNOWS]->(b) |+| -[:!LIVES_IN]->(b)) RETURN b.name
+----
+b.name
+'Bob'
+'Bob'
+====
+// Values
+RETURN 1 AS x UNION ALL RETURN 1 AS x
+----
+x
+1
+1
+====
+RETURN 1 AS x UNION RETURN 1 AS x
+----
+x
+1
+====
+FOR x IN [1, 1, 2, 3] RETURN x EXCEPT RETURN 1 AS x
+----
+x
+2
+3
+====
+FOR x IN [1, 1, 2, 3] RETURN x EXCEPT ALL RETURN 1 AS x
+----
+x
+1
+2
+3
+====
+FOR x IN [1, 1, 2, 3] RETURN x INTERSECT ALL FOR x IN [1, 1, 1, 3] RETURN x
+----
+x
+1
+1
+3
+====
+MATCH (n:Robot) RETURN n.name AS name OTHERWISE RETURN 'nobody' AS name
+----
+name
+'nobody'
+====
+FOR x IN ['a', 'b'] WITH ORDINALITY i RETURN x, i
+----
+x | i
+'a' | 1
+'b' | 2
+====
+FOR x IN ['a', 'b'] WITH OFFSET i RETURN x, i
+----
+x | i
+'a' | 0
+'b' | 1
+====
+LET x = 2, y = x + 1 FILTER WHERE y > 2 RETURN x * y AS z
+----
+z
+6
+====
+MATCH (p:Person) ORDER BY p.age DESC NULLS FIRST LIMIT 2 RETURN p.name
+----
+p.name
+'Dee'
+'Bob'
+====
+MATCH (p:Person) RETURN p.name AS name ORDER BY p.age ASC NULLS LAST OFFSET 1 LIMIT 2
+----
+name
+'Ann'
+'Bob'
+====
+MATCH (p:Person)-[:KNOWS]->(q) RETURN p.name AS name, count(q) AS n GROUP BY name ORDER BY name
+----
+name | n
+'Ann' | 1
+'Bob' | 2
+'Cid' | 1
+====
+MATCH (p:Person) RETURN count(*) AS n, avg(p.age) AS mean GROUP BY ()
+----
+n | mean
+4 | 30.0
+====
+MATCH (p:Person) RETURN p.name AS name NEXT FILTER name < 'C' RETURN count(name) AS n
+----
+n
+2
+====
+MATCH (p:Person) RETURN p NEXT YIELD p AS q MATCH (q)-[:LIVES_IN]->(c) RETURN q.name, c.name ORDER BY q.name
+----
+q.name | c.name
+'Ann' | 'Oslo'
+'Dee' | 'Rome'
+====
+MATCH (p:Person) CALL (p) { MATCH (p)-[:KNOWS]->(q) RETURN count(q) AS n } RETURN p.name, n ORDER BY p.name
+----
+p.name | n
+'Ann' | 1
+'Bob' | 2
+'Cid' | 1
+'Dee' | 0
+====
+MATCH (p:Person) OPTIONAL CALL (p) { MATCH (p)-[:LIVES_IN]->(c) RETURN c.name AS city } RETURN p.name, city
+ORDER BY p.name
+----
+p.name | city
+'Ann' | 'Oslo'
+'Bob' | null
+'Cid' | null
+'Dee' | 'Rome'
+====
+MATCH (p:Person) OPTIONAL MATCH (p)-[:LIVES_IN]->(c) RETURN p.name, c.name ORDER BY p.name
+----
+p.name | c.name
+'Ann' | 'Oslo'
+'Bob' | null
+'Cid' | null
+'Dee' | 'Rome'
+====
+MATCH (p:Person) WHERE EXISTS { (p)-[:LIVES_IN]->() } RETURN p.name ORDER BY p.name
+----
+p.name
+'Ann'
+'Dee'
+====
+MATCH (p:Person) RETURN p.name, VALUE { MATCH (p)-[:KNOWS]->(q) RETURN count(*) AS n } AS n ORDER BY p.name
+----
+p.name | n
+'Ann' | 1
+'Bob' | 2
+'Cid' | 1
+'Dee' | 0
+====
+SELECT p.name AS name, count(*) AS n FROM CURRENT_GRAPH MATCH (p:Person)-[:KNOWS]->() GROUP BY p.name HAVING count(*) > 1
+----
+not supported: graphs and schemas by name
+====
+// Predicates
+MATCH (p:Person) RETURN p.name, p IS LABELED Admin AS a, p.age > 25 IS UNKNOWN AS u ORDER BY p.name
+----
+p.name | a | u
+'Ann' | false | false
+'Bob' | true | false
+'Cid' | false | false
+'Dee' | false | true
+====
+MATCH (a {name: 'Bob'})-[k]-(b) RETURN b.name, a IS SOURCE OF k AS source, k IS DIRECTED AS d ORDER BY b.name
+----
+b.name | source | d
+'Ann' | false | true
+'Cid' | true | true
+'Dee' | true | true
+====
+MATCH (a:Person), (b:Person) WHERE ALL_DIFFERENT(a, b) RETURN count(*) AS n
+----
+n
+12
+====
+MATCH (a:Person), (b:Person) WHERE SAME(a, b) RETURN count(*) AS n
+----
+n
+4
+====
+RETURN CASE 2 WHEN 1, 2 THEN 'few' ELSE 'many' END AS a, CASE 5 WHEN < 3 THEN 'few' ELSE 'many' END AS b
+----
+a | b
+'few' | 'many'
+====
+RETURN COALESCE(NULL, 1) AS a, NULLIF(2, 2) AS b, LET x = 3 IN x * x END AS c
+----
+a | b | c
+1 | null | 9
+====
+RETURN {a: 1, b: [1, 2]} AS r, 'a' || 'b' AS s, [1] || [2] AS l, CAST('7' AS INT) + 1 AS n
+----
+r | s | l | n
+{a: 1, b: [1, 2]} | 'ab' | [1, 2] | 8
+====
+MATCH (a {name: 'Ann'})-[k]->(b) RETURN PATH[a, k] AS p
+----
+error: a path is a node, or nodes with an edge between each two
+====
+RETURN 4 ^ 3 ^ 2 AS a, 1 = 2 IS NULL AS b, NOT FALSE IS UNKNOWN AS c, NULL = 1 IS UNKNOWN AS d
+----
+a | b | c | d
+4096.0 | false | true | true
+====
+MATCH (a {name: 'Ann'})-[k:KNOWS]->(b) RETURN PATH[a, k, b] AS p
+----
+p
+<(:Person {age: 30, name: 'Ann'})-[:KNOWS {since: 1}]->(:Admin:Person {age: 40, name: 'Bob'})>
+====
+// Changes
+MATCH (p:Person) FILTER p.age IS NULL SET p.age = 1, p:New NEXT MATCH (n:New) RETURN n
+----
+n
+(:New:Person {age: 1, name: 'Dee'})
+====
+MATCH (p {name: 'Dee'}) DETACH DELETE p NEXT MATCH (n:Person) RETURN count(n) AS n
+----
+n
+3
+====
+MATCH (p {name: 'Dee'}) DELETE p
+----
+fails: a deleted node still has edges
+====
+MATCH (p {name: 'Bob'}) REMOVE p.age, p:Admin RETURN p
+----
+p
+(:Person {name: 'Bob'})
+====
+MATCH (o {name: 'Oslo'}) INSERT (o)<-[:IN]-(x:Street {name: 'Karl'}) RETURN x, o.name
+----
+x | o.name
+(:Street {name: 'Karl'}) | 'Oslo'
+====
+// A table is a source of records
+TABLE t = { MATCH (p:Person) RETURN p.name AS name ORDER BY name LIMIT 2 } FOR r IN t WITH ORDINALITY i RETURN i, r.name AS name
+----
+i | name
+1 | 'Ann'
+2 | 'Bob'
+====
+FOR r IN TABLE { UNWIND [1, 2] AS x RETURN x } RETURN r.x AS x
+----
+x
+1
+2
+====
+// GQL edges may have no label, or several
+INSERT (a)-[r]->(b)~[s:A&B]~(c) RETURN r, s
+----
+r | s
+[] | [:A:B]

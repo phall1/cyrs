@@ -1,166 +1,101 @@
-//! `cyrs-sema` — semantic analysis and type system (spec 0001 §7).
+//! Semantic analysis for Cypher and GQL (spec 0001 §7).
 //!
-//! Two modes (§7.1):
+//! [`analyse`] reports everything that is wrong with a query: syntax, names,
+//! types, grouping, dialect and, given a [`SchemaProvider`], labels,
+//! properties, functions and procedures.
+//! [`run_lints`] adds opt-in hints about valid queries.
 //!
-//! - **Schema-free.** Always run. Unresolved variables, kind mismatches,
-//!   aggregation scope, clause ordering, parameter discipline, structural
-//!   type errors.
-//! - **Schema-aware.** Run when a [`cyrs_schema::SchemaProvider`] is
-//!   supplied. Adds unknown labels/types/properties, endpoint mismatches,
-//!   function arity / type mismatches.
+//! ```
+//! let parse = cyrs_syntax::parse("MATCH (n:Person) RETURN n.age AND m");
+//! let program = cyrs_hir::lower(&parse);
+//! let found = cyrs_sema::analyse(&parse, &program, None, &Default::default()).diagnostics;
+//! assert_eq!(found.len(), 1);
+//! assert_eq!(found[0].message, "unresolved variable `m`");
+//! ```
 //!
-//! The type system (§7.2) is defined in [`ty`]: a small enum over Cypher
-//! value types with helper constructors and Union canonicalisation.
-//! `Any` is the universal super-type: queries without schema produce Any-
-//! typed property reads; only structural errors surface.
-//!
-//! Name resolution (§6.2) lives in [`mod@resolve`]: it produces a
-//! `ScopeGraph` + `ResolvedNames` table and emits `E1001`/`E1002`
-//! diagnostics.
-//!
-//! # Stability
-//!
-//! The [`cyrs_schema::SchemaProvider`] trait — re-exported and
-//! consumed throughout this crate — is **SemVer-locked**. Adding,
-//! removing, or changing the signature of any required method is a
-//! major-version bump for both `cyrs-schema` and `cyrs-sema`.
-//! New methods land as either default-implemented additions (so
-//! existing downstream `impl SchemaProvider` blocks keep compiling)
-//! or behind a new `#[non_exhaustive]` extension point. Embedders
-//! can therefore upgrade `cyrs-sema` minor versions without
-//! touching their adapter code. The migration template at
-//! `crates/cyrs-sema/examples/embedder_adapter.rs` is part of the
-//! public API surface and is held to the same compatibility bar.
-//! See [`docs/sema-checks.md`](../../../docs/sema-checks.md) for the
-//! semantic-check contract that pairs with this trait.
+//! | Pass | Codes |
+//! | ---- | ----- |
+//! | parser, reported here | `E0xxx` |
+//! | lowering (`cyrs-hir`), reported here | `E1xxx`, `E2008`, `E2014`–`E2027` |
+//! | types | `E2007`–`E2013`, `E2028`, `E5xxx` |
+//! | schema | `E3xxx`, `E4023` |
+//! | dialect | `E4010`–`E4024` |
+//! | lints | `W6011`–`W6016` |
 
 #![forbid(unsafe_code)]
-#![doc(html_root_url = "https://docs.rs/cyrs-sema/0.0.1")]
 
-pub mod builtins;
-pub mod dialect;
-pub mod infer;
-pub mod kinds;
-pub mod lints;
-pub mod resolve;
-pub mod schema_aware;
-pub mod ty;
-pub mod unify;
+mod check;
+mod dialect;
+mod lints;
+mod names;
+mod ty;
 
-pub use dialect::{DialectMode, check_catalog, check_dialect, reject_neo4j_current};
-pub use infer::infer_types;
-pub use kinds::check_kinds;
+pub use dialect::{DialectMode, check_dialect};
 pub use lints::{LintOptions, run_lints};
-pub use resolve::{ResolveResult, resolve};
-pub use schema_aware::check_schema_aware;
-pub use ty::{LabelSet, Type};
-pub use unify::{TypeMismatch, unify};
+pub use ty::Type;
 
-use cyrs_diag::DiagnosticsSink;
-use cyrs_hir::Statement;
+use cyrs_diag::{DiagCode, Diagnostic, DiagnosticsSink, Severity};
+use cyrs_hir::Program;
 use cyrs_schema::SchemaProvider;
+use cyrs_syntax::{Parse, TextRange};
 use smol_str::SmolStr;
 
-// --- cy-v5u6 catalog HIR ---
-pub use cyrs_hir::CatalogHir;
-// --- end cy-v5u6 ---
-
-/// Knobs exposed to consumers. Added rather than changed; never breaks.
+/// Settings of [`analyse`].
 #[derive(Debug, Default, Clone)]
 pub struct SemaOptions {
-    /// Type hints supplied by the caller for `$param` references.
-    /// Unresolved parameters default to `Type::Any`.
+    /// Types of query parameters, by name without `$`.
     pub parameter_hints: Vec<(SmolStr, Type)>,
-    /// When `true`, re-binding a name already visible in scope emits
-    /// `E1002` instead of silently shadowing.
+    /// Warn when a name hides an outer one (`E1002`).
     pub warn_shadowing: bool,
-    /// Dialect to use for gate checks (§9). Defaults to [`DialectMode::GqlAligned`].
+    /// The dialect to hold the query to.
     pub dialect: DialectMode,
 }
 
-/// Entry point. Runs all passes against the statement, emitting into the
-/// sink. No pass short-circuits on first error (spec §10.4).
-///
-/// Pass order: name resolution (§6.2) → kind-consistency (§6.3) →
-/// dialect gates (§9) → schema-free type inference (§7.4) →
-/// schema-aware checks (§7.5, only when `schema` is `Some`).
-pub fn analyse(
-    stmt: &Statement,
-    schema: Option<&dyn SchemaProvider>,
-    options: &SemaOptions,
-    sink: &mut DiagnosticsSink,
-) {
-    // Pass 1: name resolution (§6.2). Scopes `UNION` arms itself.
-    let _result = resolve::resolve(stmt, options.warn_shadowing, sink);
+/// What [`analyse`] found.
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    /// Everything wrong with the query, in source order.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Type of each variable, indexed by [`cyrs_hir::VarId`].
+    pub types: Vec<Type>,
+}
 
-    // Passes 2–5 assume a single clause list, so a `UNION` statement runs
-    // them once per arm.
-    if stmt.unions.is_empty() {
-        analyse_single_query(stmt, schema, options, sink);
-    } else {
-        for arm in stmt.union_arm_views() {
-            analyse_single_query(&arm, schema, options, sink);
+impl Analysis {
+    /// Whether there are no errors; there may be warnings.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .all(|d| d.severity != Severity::Error)
+    }
+
+    /// Reports why a query has no plan, unless it has errors already.
+    pub fn no_plan(&mut self, span: TextRange, message: &str) {
+        if self.is_valid() {
+            let error = Diagnostic::error(DiagCode::E2027, span, message);
+            self.diagnostics.push(error);
         }
     }
 }
 
-/// Passes 2–5 of [`analyse`] over one `SingleQuery`.
-fn analyse_single_query(
-    stmt: &Statement,
+/// Reports every error in `program`, which `parse` lowered to.
+#[must_use]
+pub fn analyse(
+    parse: &Parse,
+    program: &Program,
     schema: Option<&dyn SchemaProvider>,
     options: &SemaOptions,
-    sink: &mut DiagnosticsSink,
-) {
-    // Pass 2: kind-consistency (§6.3).
-    kinds::check_kinds(stmt, sink);
-
-    // Pass 3: dialect gates (§9) — after resolution, before schema-aware.
-    dialect::check_dialect(stmt, options.dialect, sink);
-
-    // Pass 4: schema-free type inference (§7.4).
-    infer::infer_types(stmt, sink);
-
-    // Pass 5: schema-aware checks (§7.1 / §7.5) — only when a schema is
-    // provided. E3xxx codes. Must run after schema-free so propagated types
-    // are available (currently only literal types are used).
-    if let Some(s) = schema {
-        schema_aware::check_schema_aware(stmt, s, sink);
-    }
-}
-
-// --- cy-v5u6 catalog HIR ---
-/// Run sema passes over a slice of catalog HIR ops (bead cy-v5u6).
-///
-/// Companion to [`analyse`]: where [`analyse`] runs the query-side
-/// passes against a [`Statement`], this entry-point runs the catalog
-/// dialect gate (`E4021`) and well-formedness checks (`E4022`) against
-/// the catalog ops produced by [`cyrs_hir::lower_catalog_from_parse`].
-///
-/// Catalog ops have no scope graph, no variable bindings, and no type
-/// inference; the pass surface is intentionally narrow. Resolving the
-/// named graph / schema against an external catalog state is downstream
-/// (cy-plan-catalog-session) and not run here.
-pub fn analyse_catalog(ops: &[CatalogHir], options: &SemaOptions, sink: &mut DiagnosticsSink) {
-    dialect::check_catalog(ops, options.dialect, sink);
-}
-// --- end cy-v5u6 ---
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cyrs_hir::Statement as HirStmt;
-    use cyrs_syntax::{TextRange, TextSize};
-
-    fn empty_stmt() -> HirStmt {
-        HirStmt::new(TextRange::new(TextSize::new(0), TextSize::new(0)))
-    }
-
-    #[test]
-    fn analyse_empty_statement_is_clean() {
-        let stmt = empty_stmt();
-        let mut sink = DiagnosticsSink::new();
-        let opts = SemaOptions::default();
-        analyse(&stmt, None, &opts, &mut sink);
-        assert!(sink.is_empty());
-    }
+) -> Analysis {
+    let mut sink = DiagnosticsSink::new();
+    sink.extend(parse.errors().iter().map(|error| {
+        let at = TextRange::empty(error.offset);
+        Diagnostic::error(error.into(), at, error.message.clone())
+    }));
+    let found = program.errors.iter();
+    sink.extend(found.filter_map(|error| names::diagnostic(error, options)));
+    check_dialect(&parse.syntax(), options.dialect, &mut sink);
+    let types = check::Checker::new(program, schema, &options.parameter_hints, &mut sink).run();
+    let mut diagnostics = sink.into_sorted();
+    diagnostics.dedup();
+    Analysis { diagnostics, types }
 }

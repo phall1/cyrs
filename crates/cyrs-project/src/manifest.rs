@@ -243,10 +243,12 @@ pub fn load_from_toml_path(path: &Path) -> Result<ProjectManifest, ProjectLoadEr
         path: path.to_path_buf(),
         source,
     })?;
-    let dir = path
-        .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    load_from_toml_str(&input, Some(&dir))
+    // Members have absolute paths, which the globs are matched against.
+    let path = std::path::absolute(path).map_err(|source| ProjectLoadError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    load_from_toml_str(&input, path.parent())
 }
 
 // ============================================================

@@ -1,3 +1,0 @@
-error[E0102]: expected ')' to close label expression
- --> label_expr_unclosed_paren.cypher:249
-

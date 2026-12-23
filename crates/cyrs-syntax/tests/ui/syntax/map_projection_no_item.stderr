@@ -1,3 +1,0 @@
-error[E0082]: expected `.name`, `key: expr`, `.*`, or `*` in map projection
- --> map_projection_no_item.cypher:21
-

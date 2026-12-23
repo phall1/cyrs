@@ -16,7 +16,6 @@
 Feature: LinearQuery1 - multi-statement linear query composition
 
   # ISO/IEC 39075:2024 §14.3 — two MATCHes feeding one RETURN.
-  @covers:simpleLinearQueryStatement,linearQueryStatement,simpleQueryStatement,primitiveQueryStatement,matchStatement,simpleMatchStatement,returnStatement,returnStatementBody,returnItemList,returnItem
   Scenario: [1] Two MATCH statements feeding a single RETURN
     Given an empty graph
     When executing query:
@@ -28,7 +27,6 @@ Feature: LinearQuery1 - multi-statement linear query composition
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.5 — MATCH + WHERE feeding another MATCH + WHERE.
-  @covers:simpleLinearQueryStatement,linearQueryStatement,simpleQueryStatement,primitiveQueryStatement,matchStatement,simpleMatchStatement,whereClause,searchCondition,returnStatement,returnItem
   Scenario: [2] Two filtered MATCHes feeding a single RETURN
     Given an empty graph
     When executing query:
@@ -40,7 +38,6 @@ Feature: LinearQuery1 - multi-statement linear query composition
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.11.3 — MATCH followed by OPTIONAL MATCH.
-  @covers:simpleLinearQueryStatement,linearQueryStatement,simpleQueryStatement,primitiveQueryStatement,matchStatement,simpleMatchStatement,optionalMatchStatement,optionalOperand,returnStatement,returnItem
   Scenario: [3] MATCH then OPTIONAL MATCH
     Given an empty graph
     When executing query:
@@ -52,7 +49,6 @@ Feature: LinearQuery1 - multi-statement linear query composition
     Then no side effects
 
   # ISO/IEC 39075:2024 §14.3 — three MATCHes (long linear chain).
-  @covers:simpleLinearQueryStatement,linearQueryStatement,simpleQueryStatement,primitiveQueryStatement,matchStatement,simpleMatchStatement,returnStatement,returnItemList
   Scenario: [4] Three MATCHes feeding one RETURN
     Given an empty graph
     When executing query:

@@ -17,7 +17,6 @@
 Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
 
   # ISO/IEC 39075:2024 §16.4 — conjunction.
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [1] Conjunction A & B
     Given an empty graph
     When executing query:
@@ -28,7 +27,6 @@ Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.4 — disjunction in node position.
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [2] Disjunction A | B
     Given an empty graph
     When executing query:
@@ -39,7 +37,6 @@ Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.4 — prefix negation.
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [3] Negation !A
     Given an empty graph
     When executing query:
@@ -50,7 +47,6 @@ Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.4 — wildcard `%` (any label).
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [4] Wildcard %
     Given an empty graph
     When executing query:
@@ -62,7 +58,6 @@ Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
 
   # ISO/IEC 39075:2024 §16.4 — parenthesised compound, mixed
   # precedence (disjunction inside, conjunction outside).
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [5] Parenthesised compound (A | B) & C
     Given an empty graph
     When executing query:
@@ -74,7 +69,6 @@ Feature: LabelExpr1 - GQL labelExpression operators (ISO §16.4)
 
   # ISO/IEC 39075:2024 §16.4 — combined operators and explicit
   # parentheses around negation.
-  @covers:labelExpression,nodePattern,elementPattern,elementPatternFiller,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [6] Negation inside conjunction !A & B
     Given an empty graph
     When executing query:

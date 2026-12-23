@@ -6,7 +6,7 @@
 
 use core::str::FromStr;
 
-use cyrs_diag::{Applicability, DiagCode, Diagnostic, FixIt, TextEdit, to_lsp};
+use cyrs_diag::{Applicability, DiagCode, Diagnostic, FixIt, Related, TextEdit, to_lsp};
 use cyrs_syntax::{LineIndex, TextRange, TextSize};
 use lsp_types::{DiagnosticSeverity, NumberOrString, Uri};
 
@@ -51,7 +51,14 @@ fn utf16_conversion_at_lsp_boundary() {
 fn severity_maps_correctly() {
     let src = "x";
     let li = LineIndex::new(src);
-    let mut d = Diagnostic::warning(DiagCode::W6001, rng(0, 1), "w");
+    let lint = Diagnostic::warning(DiagCode::W6011, rng(0, 1), "w");
+    assert_eq!(
+        to_lsp(&lint, &uri(), &li).severity,
+        Some(DiagnosticSeverity::INFORMATION),
+        "a lint is advice"
+    );
+
+    let mut d = Diagnostic::warning(DiagCode::E2010, rng(0, 1), "w");
     assert_eq!(
         to_lsp(&d, &uri(), &li).severity,
         Some(DiagnosticSeverity::WARNING)
@@ -101,4 +108,31 @@ fn fix_it_is_not_in_diagnostic() {
     let lsp = to_lsp(&d, &uri(), &li);
     // Nothing from the fix-it should appear in the LSP Diagnostic.
     assert!(!lsp.message.contains("title"));
+}
+
+#[test]
+fn an_editor_gets_labels_notes_and_related_places() {
+    let index = LineIndex::new("MATCH (n)\nRETURN n");
+    let mut diagnostic = Diagnostic::error(DiagCode::E0001, rng(0, 5), "wrong")
+        .with_label(rng(7, 8), "because of this")
+        .with_label(rng(7, 8), "")
+        .with_note("try something else");
+    let related = |file: Option<&str>| Related {
+        range: rng(10, 16),
+        message: "see here".into(),
+        file: file.map(Into::into),
+    };
+    diagnostic.related = vec![related(None), related(Some("file:///other.cypher"))];
+
+    let lsp = to_lsp(&diagnostic, &uri(), &index);
+    assert_eq!(
+        lsp.message,
+        "wrong\n  = because of this\n  note: try something else"
+    );
+    let related = lsp.related_information.unwrap();
+    assert_eq!(related[0].location.uri, uri());
+    assert_eq!(related[1].location.uri.as_str(), "file:///other.cypher");
+    assert_eq!(related[0].message, "see here");
+    let start = related[0].location.range.start;
+    assert_eq!((start.line, start.character), (1, 0));
 }

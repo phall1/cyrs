@@ -1,7 +1,7 @@
 # Tree-sitter grammar
 
 A parallel [tree-sitter](https://tree-sitter.github.io/) grammar for
-Cypher / GQL lives at
+openCypher 9 and GQL lives at
 [`tree-sitter-cypher/`](../tree-sitter-cypher), shipped for editor
 integrations (Neovim, Helix, GitHub highlighter).
 
@@ -11,10 +11,14 @@ grammar is a hand-maintained artefact kept in lock-step via the
 
 ## Parity contract
 
-The grammar parses the same TCK v1 surface as the Rust parser: every
-`outcome = "ok"` scenario in `crates/cyrs-tck/tck/v1.toml` parses
-without `(ERROR)` nodes, and every `outcome = "error"` scenario
-produces at least one. Regressions fail CI.
+Every query that is known to be valid parses without `(ERROR)` or
+`(MISSING)` nodes: the golden files of `cyrs-syntax`, the openCypher TCK,
+the GQL scenarios and samples, and generated sentences for every
+production of the ISO grammar. Regressions fail CI.
+
+The other direction is deliberately loose. An editor grammar has to cope
+with half-written queries, so only most of the golden syntax errors must
+be errors here too. Use the Rust parser to find out if a query is valid.
 
 ## Neovim (nvim-treesitter)
 
@@ -43,7 +47,7 @@ Then `:TSInstall cypher`.
 [[language]]
 name = "cypher"
 scope = "source.cypher"
-file-types = ["cyp", "cypher"]
+file-types = ["cyp", "cypher", "gql"]
 roots = []
 comment-token = "//"
 
@@ -56,16 +60,15 @@ Then `hx --grammar fetch && hx --grammar build`.
 
 ## VS Code / VSCodium
 
-The full language client (LSP + grammar) lives at
-[`editors/vscode/`](../editors/vscode). The bundled tree-sitter grammar
-backs the highlighter; the LSP backs everything else. Dev-install
+The full language client lives at [`editors/vscode/`](../editors/vscode).
+VS Code has no tree-sitter support, so a bundled TextMate grammar backs
+the highlighter; the LSP backs everything else. Dev-install
 instructions are in the editor's
 [README](../editors/vscode/README.md). Marketplace publishing is a
 manual maintainer step.
 
 ## Developer workflow
 
-Grammar source, parity tests, and the scope list live at
-[`tree-sitter-cypher/README.md`](../tree-sitter-cypher/README.md).
-Regenerate after grammar edits with the workflow described there;
-parity is verified by `cargo xtask tree-sitter-parity`.
+[`tree-sitter-cypher/README.md`](../tree-sitter-cypher/README.md)
+describes the tree, what the grammar leaves to the parser, and how to
+work on it. `cargo xtask tree-sitter-parity` verifies parity.

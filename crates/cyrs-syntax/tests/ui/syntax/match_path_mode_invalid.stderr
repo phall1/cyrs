@@ -1,3 +1,0 @@
-error[E0090]: expected EDGES after DIFFERENT
- --> match_path_mode_invalid.cypher:16
-

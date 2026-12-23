@@ -1,0 +1,183 @@
+// complete
+‸
+----
+functions, keywords
+====
+// complete
+MATCH (n)-[e]->(m:Person) WITH n, m.x + 1 AS x RETURN ‸
+----
+variable x 
+variable n Node
+functions, keywords
+====
+// complete
+MATCH (n) RETURN n‸
+----
+variable n Node
+functions, keywords
+====
+// complete schema
+MATCH (n:‸
+----
+label Person 
+label Robot
+====
+// complete schema
+MATCH (n:Per‸) RETURN n
+----
+label Person 
+label Robot
+====
+// complete schema
+MATCH (n:Person&!‸) RETURN n
+----
+label Person 
+label Robot
+====
+// complete schema
+MATCH ()-[:‸]->() RETURN 1
+----
+relationship_type KNOWS
+====
+// complete schema
+MATCH ()-[e:KNOWS|‸]->() RETURN e
+----
+relationship_type KNOWS
+====
+// complete schema
+MATCH (n) WHERE n:‸ RETURN n
+----
+label Person 
+label Robot 
+relationship_type KNOWS
+====
+// complete
+MATCH (n:Cat) MATCH (m:‸) RETURN n
+----
+label Cat
+====
+// complete schema
+MATCH (n {name: ‸}) RETURN n
+----
+variable n Node
+functions, keywords
+====
+// complete schema
+MATCH (n:Person) RETURN n.‸
+----
+property age Int
+property name String (required)
+====
+// complete schema
+MATCH (n:Person) WHERE n.na‸ RETURN n
+----
+property age Int
+property name String (required)
+====
+// complete schema
+MATCH (n:Person|Robot) RETURN n.‸
+----
+property age Int
+property model String
+property name String
+====
+// complete schema
+MATCH ()-[e:KNOWS]->() RETURN e.‸
+----
+property since Date
+====
+// complete schema
+MATCH (n) RETURN n.‸
+----
+====
+// complete
+MATCH (n:Person) RETURN n.‸
+----
+====
+// complete schema
+RETURN nope.‸
+----
+====
+// complete
+MATCH (n {id: $user}) RETURN $‸
+----
+parameter user
+====
+// complete
+RETURN $‸
+----
+====
+// complete
+RETURN $b, $a‸
+----
+parameter b
+====
+// signature
+RETURN substring(‸
+----
+substring(original: String, start: Int, length?: Int), argument 0
+====
+// signature
+RETURN substring('a, (', [1, 2], ‸)
+----
+substring(original: String, start: Int, length?: Int), argument 2
+====
+// signature
+RETURN coalesce(1, 2, 3‸)
+----
+coalesce(...values: Any), argument 2
+====
+// signature
+RETURN substring('a')‸
+----
+====
+// signature
+RETURN [‸]
+----
+====
+// signature
+MATCH (n‸) RETURN n
+----
+====
+// signature schema
+RETURN my.fn(1, ‸)
+----
+my.fn(x: Any, ...rest: Any) :: Int, argument 1
+====
+// signature schema
+CALL db.labels(‸
+----
+db.labels(prefix: Any) :: (label: Any), argument 0
+====
+// signature
+RETURN nope(‸
+----
+====
+// signature
+RETURN count(‸
+----
+count(x: Any), argument 0
+====
+// signature
+‸
+----
+====
+// complete
+MATCH (n) WITH n AS m WHERE ‸
+----
+variable m Node
+variable n Node
+functions, keywords
+====
+// complete
+CALL { MATCH (n) ‸ } RETURN 1
+----
+variable n Node
+functions, keywords
+====
+// complete
+MATCH (n) WITH n AS m /* here: */ ‸
+----
+variable m Node
+variable n Node
+functions, keywords

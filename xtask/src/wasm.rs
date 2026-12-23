@@ -1,19 +1,19 @@
-//! `cargo xtask wasm-*` / `cargo xtask lsp-web-build` — the WASM build
-//! pipelines and their size gates.
+//! `cargo xtask wasm`: the WebAssembly artifacts and their size caps.
 //!
-//! Both artifacts go through the same steps: `cargo build --release` for
+//! Both go through the same steps: `cargo build --release` for
 //! `wasm32-unknown-unknown`, `wasm-bindgen`, `wasm-opt -Os`, `brotli -q 11`,
-//! then a cap on the compressed size. What differs is in [`Artifact`].
+//! then a cap on the compressed size. What differs is in `Artifact`.
 //!
 //! A missing tool skips the rest of the pipeline locally and is an error
 //! in CI (see [`crate::missing_tool`]), so the nightly size gate cannot
 //! pass by not running.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+
+use crate::{is_installed, missing_tool, root, run};
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const MIB: u64 = 1024 * 1024;
@@ -67,63 +67,36 @@ const LSP_WEB: Artifact = Artifact {
     size_limit: 3 * MIB,
 };
 
-/// `wasm-build`: compile the agent artifact and generate its JS wrapper.
+/// Builds both artifacts, checks their size, and tries them in Node.
 ///
 /// # Errors
 ///
-/// When a build step fails, or a tool is missing in CI.
-pub fn build() -> Result<()> {
-    AGENT.build().map(drop)
-}
-
-/// `wasm-size`: build the agent artifact and enforce its size cap.
-///
-/// # Errors
-///
-/// When a build step fails, the cap is exceeded, or a tool is missing in CI.
-pub fn size() -> Result<()> {
-    AGENT.build_and_check_size()
-}
-
-/// `lsp-web-build`: build the LSP-Web artifact and enforce its size cap.
-///
-/// # Errors
-///
-/// When a build step fails, the cap is exceeded, or a tool is missing in CI.
-pub fn lsp_web_build() -> Result<()> {
-    LSP_WEB.build_and_check_size()
-}
-
-/// `wasm-smoke`: `wasm-pack test --headless --chrome` (spec 0004 §10.1).
-///
-/// # Errors
-///
-/// When the tests fail, or `wasm-pack` is missing in CI.
-pub fn smoke() -> Result<()> {
-    if !on_path("wasm-pack") {
-        return crate::missing_tool("wasm-pack", "cargo install wasm-pack --locked");
+/// When a step fails, a cap is exceeded, or a tool is missing in CI.
+pub fn wasm() -> Result<()> {
+    for artifact in [AGENT, LSP_WEB] {
+        if !artifact.build_and_check_size()? {
+            return Ok(());
+        }
     }
-    run(Command::new("wasm-pack")
-        .current_dir(workspace_root().join("crates/cyrs-wasm"))
-        .args(["test", "--headless", "--chrome", "--features", "wasm-smoke"]))
+    run(Command::new("node").arg(root().join("demo/web/smoke.mjs")))
 }
 
 impl Artifact {
     /// Compile and bindgen. Returns the bound `.wasm`, or `None` when a
     /// missing tool ended the pipeline early.
     fn build(&self) -> Result<Option<PathBuf>> {
-        let root = workspace_root();
+        let root = root();
         if !wasm_target_installed()? {
-            crate::missing_tool(WASM_TARGET, &format!("rustup target add {WASM_TARGET}"))?;
+            missing_tool(WASM_TARGET, &format!("rustup target add {WASM_TARGET}"))?;
             return Ok(None);
         }
         run(Command::new("cargo")
-            .current_dir(&root)
+            .current_dir(root)
             .args(["build", "--release", "--target", WASM_TARGET])
             .args(self.cargo_args))?;
 
-        if !on_path("wasm-bindgen") {
-            crate::missing_tool("wasm-bindgen", "cargo install wasm-bindgen-cli --locked")?;
+        if !is_installed("wasm-bindgen") {
+            missing_tool("wasm-bindgen", "cargo install wasm-bindgen-cli --locked")?;
             return Ok(None);
         }
         let out_dir = root.join(self.out_dir);
@@ -143,16 +116,18 @@ impl Artifact {
         Ok(Some(out_dir.join(format!("{}_bg.wasm", self.stem))))
     }
 
-    fn build_and_check_size(&self) -> Result<()> {
+    /// Whether every tool was there.
+    fn build_and_check_size(&self) -> Result<bool> {
         let Some(wasm) = self.build()? else {
-            return Ok(());
+            return Ok(false);
         };
         for (tool, install) in [
             ("wasm-opt", "your package manager (binaryen)"),
             ("brotli", "your package manager"),
         ] {
-            if !on_path(tool) {
-                return crate::missing_tool(tool, install);
+            if !is_installed(tool) {
+                missing_tool(tool, install)?;
+                return Ok(false);
             }
         }
         run(Command::new("wasm-opt")
@@ -173,7 +148,7 @@ impl Artifact {
         if size > limit {
             bail!("{} is {size} bytes, over the {limit} cap", self.stem);
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -185,33 +160,4 @@ fn wasm_target_installed() -> Result<bool> {
         .context("spawning rustc")?;
     let dir = String::from_utf8_lossy(&output.stdout);
     Ok(output.status.success() && Path::new(dir.trim()).is_dir())
-}
-
-/// Does `prog --version` run?
-fn on_path(prog: &str) -> bool {
-    Command::new(prog)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-}
-
-/// Echo and run a command, inheriting stdio.
-fn run(cmd: &mut Command) -> Result<()> {
-    println!("==> {cmd:?}");
-    let status = cmd.status().map_err(|err| match err.kind() {
-        io::ErrorKind::NotFound => anyhow::anyhow!("{cmd:?}: not found on PATH"),
-        _ => err.into(),
-    })?;
-    if !status.success() {
-        bail!("{cmd:?} exited with {status}");
-    }
-    Ok(())
-}
-
-/// Workspace root, resolved relative to this crate.
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives in the workspace")
-        .to_path_buf()
 }

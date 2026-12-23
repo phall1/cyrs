@@ -6,45 +6,23 @@
 //! `cypher schema diff old.toml new.toml` and compare the `breaking`
 //! list to decide whether the new schema is a drop-in replacement.
 //!
-//! # What counts as "breaking"
-//!
-//! At v0 the following changes are classed as breaking:
-//!
-//! - A label is removed (existing queries that reference the label
-//!   break).
-//! - A property on an existing label loses `required = true`, changes
-//!   type, or is removed entirely.
-//! - A relationship type is removed.
-//! - A rel type's `start_labels` or `end_labels` shrink (existing
-//!   patterns may now be rejected by the semantic pass).
-//! - A rel type changes or loses a property (same rules as labels).
-//! - A parameter is removed, or changes type, or loses its default
-//!   value.
-//!
-//! Non-breaking changes land in `adds`:
-//!
-//! - New labels, rel types, parameters.
-//! - New **optional** properties on an existing declaration.
-//! - A rel type's endpoint lists expanding (more labels allowed).
-//! - A parameter gaining a default.
+//! Breaking is what can make a query invalid that was valid, or data that was:
+//! something is removed, changes its type, is newly required, connects fewer
+//! labels, or loses its default. All else is an addition.
 //!
 //! The diff is **structural**: it does not know about the semantic
 //! content of queries that depend on the schema. A downstream CI gate
 //! that wants stronger compatibility should check breakages against
 //! its own corpus.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use smol_str::SmolStr;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::{InMemorySchema, ParamDecl, PropertyDecl, PropertyType, in_memory::RelDecl};
-
-// ============================================================
-// Public shape
-// ============================================================
+use crate::{InMemorySchema, ParamDecl, PropertyDecl, in_memory::RelDecl};
 
 /// Structured diff between two schemas.
 ///
@@ -99,603 +77,232 @@ pub struct DiffEntry {
     pub detail: String,
 }
 
-impl DiffEntry {
-    fn add(category: &'static str, path: String, detail: String) -> Self {
-        Self {
-            kind: "add".to_owned(),
-            category: category.to_owned(),
-            path,
-            detail,
-        }
-    }
-
-    fn remove(category: &'static str, path: String, detail: String) -> Self {
-        Self {
-            kind: "remove".to_owned(),
-            category: category.to_owned(),
-            path,
-            detail,
-        }
-    }
-
-    fn breaking(category: &'static str, path: String, detail: String) -> Self {
-        Self {
-            kind: "breaking".to_owned(),
-            category: category.to_owned(),
-            path,
-            detail,
-        }
-    }
-}
-
-// ============================================================
-// Entry point
-// ============================================================
-
-/// Compute the diff between `old` and `new`.
-///
-/// The function is deterministic and side-effect-free; running it twice
-/// on the same inputs always yields identical output (sorted by path).
+/// Compute the diff between `old` and `new`, each part sorted by category,
+/// path and detail.
 #[must_use]
 pub fn diff(old: &InMemorySchema, new: &InMemorySchema) -> SchemaDiff {
     let mut out = SchemaDiff::default();
-    diff_labels(old, new, &mut out);
-    diff_rel_types(old, new, &mut out);
-    diff_parameters(old, new, &mut out);
+    let labels = |schema: &InMemorySchema| by_name(schema.labels.clone());
+    for (name, change) in changes(labels(old), labels(new)) {
+        match change {
+            Change::Added(_) => out.add("label", &name, format!("added label `{name}`")),
+            Change::Removed(_) => {
+                let detail = format!("removed label `{name}`");
+                out.remove("label", &name, &detail, &detail);
+            }
+            Change::Kept(old, new) => out.properties("label_property", &name, &old, &new),
+        }
+    }
 
-    // Sort each bucket by (category, path, detail) for snapshot stability.
-    for bucket in [&mut out.adds, &mut out.removes, &mut out.breaking] {
-        bucket.sort_by(|a, b| {
-            a.category
-                .cmp(&b.category)
-                .then(a.path.cmp(&b.path))
-                .then(a.detail.cmp(&b.detail))
+    let types =
+        |schema: &InMemorySchema| by_name(schema.rel_types().map(|r| (r.name.clone(), r.clone())));
+    for (name, change) in changes(types(old), types(new)) {
+        match change {
+            Change::Added(_) => {
+                let detail = format!("added relationship type `{name}`");
+                out.add("rel_type", &name, detail);
+            }
+            Change::Removed(_) => {
+                let detail = format!("removed relationship type `{name}`");
+                out.remove("rel_type", &name, &detail, &detail);
+            }
+            Change::Kept(old, new) => out.rel_type(&old, &new),
+        }
+    }
+
+    let parameters =
+        |schema: &InMemorySchema| by_name(schema.parameters().map(|p| (p.name.clone(), p.clone())));
+    for (name, change) in changes(parameters(old), parameters(new)) {
+        out.parameter(&format!("${name}"), change);
+    }
+
+    for part in [&mut out.adds, &mut out.removes, &mut out.breaking] {
+        part.sort_by(|a, b| {
+            (&a.category, &a.path, &a.detail).cmp(&(&b.category, &b.path, &b.detail))
         });
     }
     out
 }
 
-// ============================================================
-// Labels
-// ============================================================
+/// What happened to something that has a name.
+enum Change<T> {
+    Added(T),
+    Removed(T),
+    Kept(T, T),
+}
 
-fn diff_labels(old: &InMemorySchema, new: &InMemorySchema, out: &mut SchemaDiff) {
-    let old_labels: BTreeMap<SmolStr, Vec<PropertyDecl>> = old
-        .label_names()
-        .into_iter()
-        .map(|n| {
-            let props = old.node_properties_internal(&n).unwrap_or_default();
-            (n, props)
-        })
-        .collect();
-    let new_labels: BTreeMap<SmolStr, Vec<PropertyDecl>> = new
-        .label_names()
-        .into_iter()
-        .map(|n| {
-            let props = new.node_properties_internal(&n).unwrap_or_default();
-            (n, props)
-        })
-        .collect();
+fn by_name<T>(items: impl IntoIterator<Item = (SmolStr, T)>) -> BTreeMap<SmolStr, T> {
+    items.into_iter().collect()
+}
 
-    for (name, new_props) in &new_labels {
-        if !old_labels.contains_key(name) {
-            out.adds.push(DiffEntry::add(
-                "label",
-                name.to_string(),
-                format!("added label `{name}`"),
-            ));
-        } else if let Some(old_props) = old_labels.get(name) {
-            diff_property_sets(
-                &format!("{name}"),
-                "label_property",
-                old_props,
-                new_props,
-                out,
-            );
-        }
+fn changes<T>(
+    old: BTreeMap<SmolStr, T>,
+    mut new: BTreeMap<SmolStr, T>,
+) -> Vec<(SmolStr, Change<T>)> {
+    let mut out = Vec::new();
+    for (name, old) in old {
+        let change = match new.remove(&name) {
+            Some(new) => Change::Kept(old, new),
+            None => Change::Removed(old),
+        };
+        out.push((name, change));
     }
-    for name in old_labels.keys() {
-        if !new_labels.contains_key(name) {
-            out.breaking.push(DiffEntry::breaking(
-                "label",
-                name.to_string(),
-                format!("removed label `{name}`"),
-            ));
-            out.removes.push(DiffEntry::remove(
-                "label",
-                name.to_string(),
-                format!("removed label `{name}`"),
-            ));
-        }
+    out.extend(
+        new.into_iter()
+            .map(|(name, new)| (name, Change::Added(new))),
+    );
+    out
+}
+
+fn entry(kind: &str, category: &str, path: &str, detail: String) -> DiffEntry {
+    DiffEntry {
+        kind: kind.to_owned(),
+        category: category.to_owned(),
+        path: path.to_owned(),
+        detail,
     }
 }
 
-// ============================================================
-// Rel types
-// ============================================================
+impl SchemaDiff {
+    fn add(&mut self, category: &str, path: &str, detail: String) {
+        self.adds.push(entry("add", category, path, detail));
+    }
 
-fn diff_rel_types(old: &InMemorySchema, new: &InMemorySchema, out: &mut SchemaDiff) {
-    let old_rels: BTreeMap<SmolStr, &RelDecl> =
-        old.rel_types().map(|r| (r.name.clone(), r)).collect();
-    let new_rels: BTreeMap<SmolStr, &RelDecl> =
-        new.rel_types().map(|r| (r.name.clone(), r)).collect();
+    fn breaks(&mut self, category: &str, path: &str, detail: String) {
+        self.breaking
+            .push(entry("breaking", category, path, detail));
+    }
 
-    for (name, new_rel) in &new_rels {
-        match old_rels.get(name) {
-            None => {
-                out.adds.push(DiffEntry::add(
-                    "rel_type",
-                    name.to_string(),
-                    format!("added relationship type `{name}`"),
-                ));
+    /// Every removal breaks something too.
+    fn remove(&mut self, category: &str, path: &str, detail: &str, breaking: &str) {
+        self.removes
+            .push(entry("remove", category, path, detail.to_owned()));
+        self.breaks(category, path, breaking.to_owned());
+    }
+
+    fn rel_type(&mut self, old: &RelDecl, new: &RelDecl) {
+        let name = &new.name;
+        self.endpoints(name, "start_labels", &old.start_labels, &new.start_labels);
+        self.endpoints(name, "end_labels", &old.end_labels, &new.end_labels);
+        self.properties("rel_type_property", name, &old.properties, &new.properties);
+    }
+
+    fn endpoints(&mut self, name: &str, side: &str, old: &[SmolStr], new: &[SmolStr]) {
+        const CATEGORY: &str = "rel_type_endpoints";
+        let path = format!("{name}.{side}");
+        // No labels at all stand for every label.
+        match (old, new) {
+            ([], []) => return,
+            ([], _) => {
+                let detail = format!("relationship `{name}` {side} no longer allows every label");
+                return self.breaks(CATEGORY, &path, detail);
             }
-            Some(old_rel) => {
-                diff_endpoint_list(
-                    name,
-                    "start_labels",
-                    &old_rel.start_labels,
-                    &new_rel.start_labels,
-                    out,
-                );
-                diff_endpoint_list(
-                    name,
-                    "end_labels",
-                    &old_rel.end_labels,
-                    &new_rel.end_labels,
-                    out,
-                );
-                diff_property_sets(
-                    &format!("{name}"),
-                    "rel_type_property",
-                    &old_rel.properties,
-                    &new_rel.properties,
-                    out,
-                );
+            (_, []) => {
+                let detail = format!("relationship `{name}` {side} now allows every label");
+                return self.add(CATEGORY, &path, detail);
             }
+            _ => {}
+        }
+        let beyond = |some: &[SmolStr], others: &[SmolStr]| {
+            let mut extra: Vec<_> = some.iter().filter(|l| !others.contains(l)).collect();
+            extra.sort();
+            let names: Vec<_> = extra.iter().map(|label| format!("`{label}`")).collect();
+            (!names.is_empty()).then(|| names.join(", "))
+        };
+        if let Some(names) = beyond(new, old) {
+            let detail = format!("relationship `{name}` {side} gained {names}");
+            self.add(CATEGORY, &path, detail);
+        }
+        if let Some(names) = beyond(old, new) {
+            let detail = format!("relationship `{name}` {side} lost {names}");
+            self.breaks(CATEGORY, &path, detail);
         }
     }
-    for name in old_rels.keys() {
-        if !new_rels.contains_key(name) {
-            out.breaking.push(DiffEntry::breaking(
-                "rel_type",
-                name.to_string(),
-                format!("removed relationship type `{name}`"),
-            ));
-            out.removes.push(DiffEntry::remove(
-                "rel_type",
-                name.to_string(),
-                format!("removed relationship type `{name}`"),
-            ));
-        }
-    }
-}
 
-fn diff_endpoint_list(
-    rel: &SmolStr,
-    side: &'static str,
-    old: &[SmolStr],
-    new: &[SmolStr],
-    out: &mut SchemaDiff,
-) {
-    let old_set: BTreeSet<&SmolStr> = old.iter().collect();
-    let new_set: BTreeSet<&SmolStr> = new.iter().collect();
-    if old_set == new_set {
-        return;
-    }
-    let added: Vec<&&SmolStr> = new_set.difference(&old_set).collect();
-    let removed: Vec<&&SmolStr> = old_set.difference(&new_set).collect();
-    let path = format!("{rel}.{side}");
-    if !added.is_empty() {
-        let names: Vec<String> = added.iter().map(|s| format!("`{s}`")).collect();
-        out.adds.push(DiffEntry::add(
-            "rel_type_endpoints",
-            path.clone(),
-            format!(
-                "relationship `{rel}` {side} gained {names}",
-                names = names.join(", "),
-            ),
-        ));
-    }
-    if !removed.is_empty() {
-        let names: Vec<String> = removed.iter().map(|s| format!("`{s}`")).collect();
-        out.breaking.push(DiffEntry::breaking(
-            "rel_type_endpoints",
-            path,
-            format!(
-                "relationship `{rel}` {side} lost {names}",
-                names = names.join(", "),
-            ),
-        ));
-    }
-}
-
-// ============================================================
-// Property sets (labels + rel types share the same logic)
-// ============================================================
-
-fn diff_property_sets(
-    owner: &str,
-    category: &'static str,
-    old: &[PropertyDecl],
-    new: &[PropertyDecl],
-    out: &mut SchemaDiff,
-) {
-    let old_map: BTreeMap<&SmolStr, &PropertyDecl> = old.iter().map(|p| (&p.name, p)).collect();
-    let new_map: BTreeMap<&SmolStr, &PropertyDecl> = new.iter().map(|p| (&p.name, p)).collect();
-    for (name, new_prop) in &new_map {
-        match old_map.get(name) {
-            None => {
-                let path = format!("{owner}.{name}");
-                if new_prop.required {
-                    out.breaking.push(DiffEntry::breaking(
-                        category,
-                        path,
-                        format!(
-                            "property `{owner}.{name}` added as required \
-                             (existing instances may violate the invariant)",
-                        ),
-                    ));
-                } else {
-                    out.adds.push(DiffEntry::add(
-                        category,
-                        path,
-                        format!("property `{owner}.{name}` added as optional"),
-                    ));
-                }
-            }
-            Some(old_prop) => {
-                let path = format!("{owner}.{name}");
-                if old_prop.ty != new_prop.ty {
-                    out.breaking.push(DiffEntry::breaking(
-                        category,
-                        path.clone(),
-                        format!(
-                            "property `{owner}.{name}` type changed from `{}` to `{}`",
-                            render_type(&old_prop.ty),
-                            render_type(&new_prop.ty),
-                        ),
-                    ));
-                }
-                if old_prop.required && !new_prop.required {
-                    out.adds.push(DiffEntry::add(
-                        category,
-                        path.clone(),
-                        format!("property `{owner}.{name}` relaxed from required to optional"),
-                    ));
-                } else if !old_prop.required && new_prop.required {
-                    out.breaking.push(DiffEntry::breaking(
-                        category,
-                        path,
-                        format!("property `{owner}.{name}` tightened from optional to required",),
-                    ));
-                }
-            }
-        }
-    }
-    for name in old_map.keys() {
-        if !new_map.contains_key(name) {
+    fn properties(
+        &mut self,
+        category: &str,
+        owner: &str,
+        old: &[PropertyDecl],
+        new: &[PropertyDecl],
+    ) {
+        let named = |all: &[PropertyDecl]| by_name(all.iter().map(|p| (p.name.clone(), p.clone())));
+        for (name, change) in changes(named(old), named(new)) {
             let path = format!("{owner}.{name}");
-            out.breaking.push(DiffEntry::breaking(
-                category,
-                path.clone(),
-                format!("property `{owner}.{name}` removed"),
-            ));
-            out.removes.push(DiffEntry::remove(
-                category,
-                path,
-                format!("property `{owner}.{name}` removed"),
-            ));
-        }
-    }
-}
-
-// ============================================================
-// Parameters
-// ============================================================
-
-fn diff_parameters(old: &InMemorySchema, new: &InMemorySchema, out: &mut SchemaDiff) {
-    let old_params: BTreeMap<&SmolStr, &ParamDecl> =
-        old.parameters().map(|p| (&p.name, p)).collect();
-    let new_params: BTreeMap<&SmolStr, &ParamDecl> =
-        new.parameters().map(|p| (&p.name, p)).collect();
-    for (name, new_param) in &new_params {
-        match old_params.get(name) {
-            None => {
-                let path = format!("${name}");
-                if new_param.default.is_some() {
-                    out.adds.push(DiffEntry::add(
-                        "parameter",
-                        path,
-                        format!("parameter `${name}` added with a default"),
-                    ));
-                } else {
-                    // Adding a parameter without a default may break
-                    // consumers that don't yet pass it, but v0 leaves
-                    // that to the caller — the schema itself gains
-                    // expressive power; queries either supply the
-                    // parameter or the front-end reports a missing-param
-                    // diagnostic. Treat as additive.
-                    out.adds.push(DiffEntry::add(
-                        "parameter",
-                        path,
-                        format!("parameter `${name}` added"),
-                    ));
+            let (old, new) = match change {
+                Change::Added(new) if new.required => {
+                    let detail = format!(
+                        "property `{path}` added as required \
+                         (existing instances may violate the invariant)"
+                    );
+                    self.breaks(category, &path, detail);
+                    continue;
                 }
+                Change::Added(_) => {
+                    let detail = format!("property `{path}` added as optional");
+                    self.add(category, &path, detail);
+                    continue;
+                }
+                Change::Removed(_) => {
+                    let detail = format!("property `{path}` removed");
+                    self.remove(category, &path, &detail, &detail);
+                    continue;
+                }
+                Change::Kept(old, new) => (old, new),
+            };
+            if old.ty != new.ty {
+                let (from, to) = (old.ty.in_file(), new.ty.in_file());
+                let detail = format!("property `{path}` type changed from `{from}` to `{to}`");
+                self.breaks(category, &path, detail);
             }
-            Some(old_param) => {
-                let path = format!("${name}");
-                if old_param.ty != new_param.ty {
-                    out.breaking.push(DiffEntry::breaking(
-                        "parameter_type",
-                        path.clone(),
-                        format!(
-                            "parameter `${name}` type changed from `{}` to `{}`",
-                            render_type(&old_param.ty),
-                            render_type(&new_param.ty),
-                        ),
-                    ));
+            match (old.required, new.required) {
+                (true, false) => {
+                    let detail = format!("property `{path}` relaxed from required to optional");
+                    self.add(category, &path, detail);
                 }
-                match (&old_param.default, &new_param.default) {
-                    (Some(old_default), None) => {
-                        out.breaking.push(DiffEntry::breaking(
-                            "parameter_default",
-                            path.clone(),
-                            format!(
-                                "parameter `${name}` lost its default value (was `{old_default}`)",
-                            ),
-                        ));
-                    }
-                    (None, Some(new_default)) => {
-                        out.adds.push(DiffEntry::add(
-                            "parameter_default",
-                            path.clone(),
-                            format!(
-                                "parameter `${name}` gained a default value of `{new_default}`",
-                            ),
-                        ));
-                    }
-                    (Some(old_default), Some(new_default)) if old_default != new_default => {
-                        out.adds.push(DiffEntry::add(
-                            "parameter_default",
-                            path.clone(),
-                            format!(
-                                "parameter `${name}` default changed from `{old_default}` to `{new_default}`",
-                            ),
-                        ));
-                    }
-                    _ => {}
+                (false, true) => {
+                    let detail = format!("property `{path}` tightened from optional to required");
+                    self.breaks(category, &path, detail);
                 }
+                _ => {}
             }
         }
     }
-    for (name, old_param) in &old_params {
-        if !new_params.contains_key(name) {
-            let path = format!("${name}");
-            out.breaking.push(DiffEntry::breaking(
-                "parameter",
-                path.clone(),
-                format!(
-                    "parameter `${name}` removed (was `{}`)",
-                    render_type(&old_param.ty),
-                ),
-            ));
-            out.removes.push(DiffEntry::remove(
-                "parameter",
-                path,
-                format!("parameter `${name}` removed"),
-            ));
+
+    fn parameter(&mut self, path: &str, change: Change<ParamDecl>) {
+        const DEFAULT: &str = "parameter_default";
+        let (old, new) = match change {
+            // Queries do not have to use it.
+            Change::Added(new) => {
+                let with = new.default.map_or("", |_| " with a default");
+                return self.add("parameter", path, format!("parameter `{path}` added{with}"));
+            }
+            Change::Removed(old) => {
+                let detail = format!("parameter `{path}` removed");
+                let breaking = format!("{detail} (was `{}`)", old.ty.in_file());
+                return self.remove("parameter", path, &detail, &breaking);
+            }
+            Change::Kept(old, new) => (old, new),
+        };
+        if old.ty != new.ty {
+            let (from, to) = (old.ty.in_file(), new.ty.in_file());
+            let detail = format!("parameter `{path}` type changed from `{from}` to `{to}`");
+            self.breaks("parameter_type", path, detail);
         }
-    }
-}
-
-// ============================================================
-// Internal helpers
-// ============================================================
-
-/// Render a [`PropertyType`] in the same spelling as the v0 file format
-/// (spec 0002 §4). Kept in sync with `file::render_type` — duplicated
-/// here so the `file` feature stays optional.
-fn render_type(ty: &PropertyType) -> String {
-    match ty {
-        PropertyType::String => "STRING".to_owned(),
-        PropertyType::Int => "INTEGER".to_owned(),
-        PropertyType::Float => "FLOAT".to_owned(),
-        PropertyType::Bool => "BOOLEAN".to_owned(),
-        PropertyType::Date => "DATE".to_owned(),
-        PropertyType::Datetime => "DATETIME".to_owned(),
-        PropertyType::List(inner) => format!("LIST<{}>", render_type(inner)),
-        PropertyType::Opaque(n) | PropertyType::Enum(n, _) => n.to_string(),
-        PropertyType::Any => "MAP".to_owned(),
-    }
-}
-
-// Helper accessor used by the diff without cloning twice. Avoids paying
-// the `SchemaProvider` trait's clone-on-return cost twice per label.
-impl InMemorySchema {
-    fn node_properties_internal(&self, label: &str) -> Option<Vec<PropertyDecl>> {
-        self.labels.get(label).cloned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{InMemorySchema, ParamDecl, PropertyDecl, PropertyType, in_memory::RelDecl};
-
-    fn base_schema() -> InMemorySchema {
-        InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                vec![
-                    PropertyDecl::new(SmolStr::new("name"), PropertyType::String, true),
-                    PropertyDecl::new(SmolStr::new("age"), PropertyType::Int, false),
-                ],
-            )
-            .add_label(
-                SmolStr::new("Movie"),
-                vec![PropertyDecl::new(
-                    SmolStr::new("title"),
-                    PropertyType::String,
-                    true,
-                )],
-            )
-            .add_rel_type(RelDecl {
-                name: SmolStr::new("ACTED_IN"),
-                start_labels: vec![SmolStr::new("Person")],
-                end_labels: vec![SmolStr::new("Movie")],
-                properties: vec![PropertyDecl::new(
-                    SmolStr::new("role"),
-                    PropertyType::String,
-                    false,
-                )],
-            })
-            .add_parameter(ParamDecl {
-                name: SmolStr::new("since_year"),
-                ty: PropertyType::Int,
-                default: Some(SmolStr::new("1990")),
-            })
-            .build()
-            .expect("builds")
-    }
-
-    #[test]
-    fn identical_schemas_diff_empty() {
-        let s = base_schema();
-        let d = diff(&s, &s);
-        assert!(d.is_empty());
-    }
-
-    #[test]
-    fn added_label_is_non_breaking() {
-        let old = base_schema();
-        let new = InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                old.node_properties_internal("Person").unwrap(),
-            )
-            .add_label(
-                SmolStr::new("Movie"),
-                old.node_properties_internal("Movie").unwrap(),
-            )
-            .add_label(SmolStr::new("Director"), vec![])
-            .add_rel_type(RelDecl {
-                name: SmolStr::new("ACTED_IN"),
-                start_labels: vec![SmolStr::new("Person")],
-                end_labels: vec![SmolStr::new("Movie")],
-                properties: vec![PropertyDecl::new(
-                    SmolStr::new("role"),
-                    PropertyType::String,
-                    false,
-                )],
-            })
-            .add_parameter(ParamDecl {
-                name: SmolStr::new("since_year"),
-                ty: PropertyType::Int,
-                default: Some(SmolStr::new("1990")),
-            })
-            .build()
-            .expect("builds");
-        let d = diff(&old, &new);
-        assert!(!d.has_breaking());
-        assert!(d.adds.iter().any(|e| e.path == "Director"));
-    }
-
-    #[test]
-    fn removed_label_is_breaking() {
-        let old = base_schema();
-        let new = InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                old.node_properties_internal("Person").unwrap(),
-            )
-            .build()
-            .expect("builds");
-        let d = diff(&old, &new);
-        assert!(d.has_breaking());
-        assert!(d.breaking.iter().any(|e| e.path == "Movie"));
-        assert!(d.removes.iter().any(|e| e.path == "Movie"));
-    }
-
-    #[test]
-    fn property_type_change_is_breaking() {
-        let old = base_schema();
-        let new = InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                vec![
-                    PropertyDecl::new(SmolStr::new("name"), PropertyType::String, true),
-                    PropertyDecl::new(SmolStr::new("age"), PropertyType::String, false),
-                ],
-            )
-            .add_label(
-                SmolStr::new("Movie"),
-                old.node_properties_internal("Movie").unwrap(),
-            )
-            .build()
-            .expect("builds");
-        let d = diff(&old, &new);
-        assert!(d.breaking.iter().any(|e| e.path == "Person.age"));
-    }
-
-    #[test]
-    fn rel_type_endpoint_removal_is_breaking() {
-        let old = base_schema();
-        let new = InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                old.node_properties_internal("Person").unwrap(),
-            )
-            .add_label(
-                SmolStr::new("Movie"),
-                old.node_properties_internal("Movie").unwrap(),
-            )
-            .add_rel_type(RelDecl {
-                name: SmolStr::new("ACTED_IN"),
-                start_labels: vec![],
-                end_labels: vec![SmolStr::new("Movie")],
-                properties: vec![PropertyDecl::new(
-                    SmolStr::new("role"),
-                    PropertyType::String,
-                    false,
-                )],
-            })
-            .build()
-            .expect("builds");
-        let d = diff(&old, &new);
-        assert!(
-            d.breaking
-                .iter()
-                .any(|e| e.category == "rel_type_endpoints" && e.path == "ACTED_IN.start_labels")
-        );
-    }
-
-    #[test]
-    fn parameter_losing_default_is_breaking() {
-        let old = base_schema();
-        let new = InMemorySchema::builder()
-            .add_label(
-                SmolStr::new("Person"),
-                old.node_properties_internal("Person").unwrap(),
-            )
-            .add_label(
-                SmolStr::new("Movie"),
-                old.node_properties_internal("Movie").unwrap(),
-            )
-            .add_parameter(ParamDecl {
-                name: SmolStr::new("since_year"),
-                ty: PropertyType::Int,
-                default: None,
-            })
-            .build()
-            .expect("builds");
-        let d = diff(&old, &new);
-        assert!(d.breaking.iter().any(|e| e.category == "parameter_default"));
-    }
-
-    #[test]
-    fn diff_is_deterministic() {
-        let a = base_schema();
-        let b = base_schema();
-        assert_eq!(diff(&a, &b), diff(&a, &b));
+        match (&old.default, &new.default) {
+            (Some(old), None) => {
+                let detail = format!("parameter `{path}` lost its default value (was `{old}`)");
+                self.breaks(DEFAULT, path, detail);
+            }
+            (None, Some(new)) => {
+                let detail = format!("parameter `{path}` gained a default value of `{new}`");
+                self.add(DEFAULT, path, detail);
+            }
+            (Some(old), Some(new)) if old != new => {
+                let detail = format!("parameter `{path}` default changed from `{old}` to `{new}`");
+                self.add(DEFAULT, path, detail);
+            }
+            _ => {}
+        }
     }
 }

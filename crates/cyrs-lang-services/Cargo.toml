@@ -15,7 +15,6 @@ description  = "Shared language-service engines (completion, hover, rewrite) use
 name = "cyrs_lang_services"
 
 [dependencies]
-cyrs-ast     = { workspace = true }
 cyrs-db      = { workspace = true }
 cyrs-diag    = { workspace = true }
 cyrs-hir     = { workspace = true }
@@ -23,9 +22,12 @@ cyrs-project = { workspace = true }
 cyrs-schema  = { workspace = true }
 cyrs-sema    = { workspace = true }
 cyrs-syntax  = { workspace = true }
-cyrs-fmt     = { workspace = true }
-rowan          = { workspace = true }
 smol_str       = { workspace = true }
+
+[dev-dependencies]
+cyrs-schema  = { workspace = true, features = ["serde"] }
+cyrs-testkit = { workspace = true }
+serde_json   = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

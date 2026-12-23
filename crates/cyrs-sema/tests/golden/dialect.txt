@@ -1,0 +1,108 @@
+MATCH (n:!Person) RETURN n
+----
+====
+// openCypher
+MATCH (n:!Person) RETURN n
+----
+[E4010] `!Person`: construct `label_negation` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH (n:Person&Movie) RETURN n
+----
+[E4024] `&`: construct `label_conjunction` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+RETURN apoc.text.join(['a'], ',')
+----
+[E4016] `apoc.text.join(['a'], ',')`: `apoc.text.join` belongs to a vendor library, not to the language
+====
+// openCypher
+RETURN apoc.text.join(['a'], ',')
+----
+[E4016] `apoc.text.join(['a'], ',')`: `apoc.text.join` belongs to a vendor library, not to the language
+====
+CALL apoc.help('x')
+----
+[E4016] `CALL apoc.help('x')`: `apoc.help` belongs to a vendor library, not to the language
+====
+SESSION SET SCHEMA /a
+----
+====
+// openCypher
+SESSION SET SCHEMA /a
+----
+[E4020] `SESSION SET SCHEMA /a`: construct `session_set` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+CREATE GRAPH g ANY
+----
+[E4021] `CREATE GRAPH g ANY`: construct `catalog_ddl` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+DROP SCHEMA /a
+----
+[E4021] `DROP SCHEMA /a`: construct `catalog_ddl` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH (n) INSERT (n)-[:R]->(:B)
+----
+[E4024] `INSERT (n)-[:R]->(:B)`: construct `insert_clause` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+FOR x IN [1] RETURN x
+----
+[E4024] `FOR x IN [1]`: construct `for_clause` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH (n) FILTER n.x > 1 LET y = 1 RETURN y
+----
+[E4024] `FILTER n.x > 1`: construct `filter_clause` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+[E4024] `LET y = 1`: construct `let_clause` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH ANY SHORTEST (a)-[:R]->{1,3}(b) RETURN a
+----
+[E4024] `ANY SHORTEST`: construct `path_selector` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH (a)~[r]~(b) RETURN a
+----
+[E4024] `~[r]~`: construct `edge_pattern` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+RETURN 1 AS a NEXT RETURN a
+----
+[E4024] `NEXT RETURN a`: construct `next_tail` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+RETURN CAST(1 AS STRING)
+----
+[E4024] `CAST(1 AS STRING)`: construct `cast_expr` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+RETURN 1 IS TYPED INT
+----
+[E4024] `1 IS TYPED INT`: construct `is_typed_expr` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+RETURN DATE '2020-01-01'
+----
+[E4024] `DATE '2020-01-01'`: construct `typed_temporal_literal` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+START TRANSACTION
+----
+[E4024] `START TRANSACTION`: construct `start_transaction_stmt` is not allowed in dialect `OpenCypherV9`; allowed in: GqlAligned
+====
+// openCypher
+MATCH (a) WHERE EXISTS { MATCH (a)-->() } RETURN a
+----
+====
+// Only where the languages differ
+MATCH (n) RETURN n.a OR n.b XOR n.c AS a, n.a XOR n.b OR n.c AS b, n.a OR (n.b XOR n.c) AS c, n.a OR n.b OR n.c AND n.d XOR n.e AS d
+----
+[E4025] `n.a OR n.b XOR n.c`: read as `a OR (b XOR c)`, but GQL says `(a OR b) XOR c`; add parentheses
+[E4025] `n.a OR n.b OR n.c AND n.d XOR n.e`: read as `a OR (b XOR c)`, but GQL says `(a OR b) XOR c`; add parentheses
+====
+// openCypher
+MATCH (n) RETURN n.a OR n.b XOR n.c AS a
+----

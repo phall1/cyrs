@@ -12,7 +12,6 @@
 Feature: Literals1 - numeric, string, null, boolean literals
 
   # ISO/IEC 39075:2024 §21.2 — unsigned decimal integer literal.
-  @covers:unsignedDecimalInteger,unsignedInteger,exactNumericLiteral,unsignedNumericLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [1] Integer literal projection
     Given an empty graph
     When executing query:
@@ -22,7 +21,6 @@ Feature: Literals1 - numeric, string, null, boolean literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §21.2 — exact decimal with fractional part.
-  @covers:exactNumericLiteral,unsignedNumericLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [2] Decimal literal with fractional part
     Given an empty graph
     When executing query:
@@ -32,7 +30,6 @@ Feature: Literals1 - numeric, string, null, boolean literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §21.2 — approximate (scientific-notation) numeric.
-  @covers:approximateNumericLiteral,unsignedNumericLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [3] Scientific notation numeric literal
     Given an empty graph
     When executing query:
@@ -42,7 +39,6 @@ Feature: Literals1 - numeric, string, null, boolean literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §21.2 — single-quoted character string literal.
-  @covers:characterStringLiteral,generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [4] String literal projection
     Given an empty graph
     When executing query:
@@ -52,7 +48,6 @@ Feature: Literals1 - numeric, string, null, boolean literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §21.2 — `NULL` literal in projection.
-  @covers:nullLiteral,generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [5] NULL literal projection
     Given an empty graph
     When executing query:
@@ -62,7 +57,6 @@ Feature: Literals1 - numeric, string, null, boolean literals
     Then no side effects
 
   # ISO/IEC 39075:2024 §21.2 — boolean literal reaches generalLiteral.
-  @covers:generalLiteral,unsignedLiteral,returnStatement,returnStatementBody,returnItemList,returnItem,returnItemAlias
   Scenario: [6] Boolean literal projection
     Given an empty graph
     When executing query:

@@ -36,10 +36,10 @@ fn renders_single_line_error() {
 #[test]
 fn renders_warning_with_note() {
     let src = "RETURN 1";
-    let mut d = Diagnostic::warning(DiagCode::W6001, rng(0, 6), "dead WITH");
+    let mut d = Diagnostic::warning(DiagCode::W6011, rng(0, 6), "dead WITH");
     d.notes.push("consider removing the projection".into());
     let out = render_text_string("q.cypher", src, &d);
-    assert!(out.contains("warning[W6001]"), "{out}");
+    assert!(out.contains("warning[W6011]"), "{out}");
     assert!(out.contains("dead WITH"), "{out}");
     assert!(out.contains("consider removing the projection"), "{out}");
 }

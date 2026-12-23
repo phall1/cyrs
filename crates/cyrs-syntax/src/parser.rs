@@ -11,12 +11,14 @@
 //! the keyword; [`Parser::at_name`] sees the name. Whichever way the
 //! grammar consumes the token decides the kind recorded in the tree.
 
-use rowan::GreenNode;
-use text_size::TextSize;
+use std::cell::OnceCell;
+
+use rowan::{GreenNode, GreenNodeData, Language as _, NodeOrToken};
+use text_size::{TextRange, TextSize};
 use thiserror::Error;
 
 use crate::lexer::{LexToken, Lexed, lex};
-use crate::{SyntaxKind, SyntaxNode, builder};
+use crate::{Lang, SyntaxKind, SyntaxNode, builder};
 
 /// Result of parsing one source text.
 #[derive(Debug, Clone)]
@@ -42,6 +44,35 @@ impl Parse {
     #[must_use]
     pub fn errors(&self) -> &[SyntaxError] {
         &self.errors
+    }
+
+    /// Runs of whitespace and comments, in source order.
+    #[must_use]
+    pub fn trivia(&self) -> Vec<TextRange> {
+        fn walk(node: &GreenNodeData, mut at: TextSize, out: &mut Vec<TextRange>) -> TextSize {
+            for child in node.children() {
+                let token = match child {
+                    NodeOrToken::Node(node) => {
+                        at = walk(node, at, out);
+                        continue;
+                    }
+                    NodeOrToken::Token(token) => token,
+                };
+                let range = TextRange::at(at, token.text_len());
+                at = range.end();
+                if !Lang::kind_from_raw(token.kind()).is_trivia() {
+                    continue;
+                }
+                match out.last_mut() {
+                    Some(last) if last.end() == range.start() => *last = last.cover(range),
+                    _ => out.push(range),
+                }
+            }
+            at
+        }
+        let mut out = Vec::new();
+        walk(&self.green, TextSize::new(0), &mut out);
+        out
     }
 }
 
@@ -69,7 +100,7 @@ pub fn parse(src: &str) -> Parse {
 }
 
 /// A syntax error with a stable numeric code (spec §10.2).
-#[derive(Debug, Clone, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("[E{code:04}] {message}")]
 pub struct SyntaxError {
     /// Code in the `E0001`-`E0999` range.
@@ -121,10 +152,17 @@ impl TokenSet {
     }
 }
 
-/// Nesting allowed before the parser stops descending, so hostile input
-/// cannot overflow the stack.
-const MAX_DEPTH: u32 = 256;
+/// Recursion allowed in the grammar. With [`MAX_HEIGHT`] it keeps hostile
+/// input from overflowing the stack here and in whatever walks the tree.
+const MAX_DEPTH: u32 = 128;
 
+/// Height allowed for a tree that grows without recursion, as `1 + 1 + …`
+/// does: 500 links, or 10,000 of `AND` and `OR`, which lowering balances.
+const MAX_HEIGHT: u32 = 10_000;
+const NODE_HEIGHT: u32 = 20;
+const LOGIC_HEIGHT: u32 = 1;
+
+#[allow(clippy::struct_excessive_bools)] // four unrelated restrictions
 pub(crate) struct Parser<'a> {
     src: &'a str,
     /// Non-trivia tokens.
@@ -135,14 +173,34 @@ pub(crate) struct Parser<'a> {
     /// Token index of the last reported error.
     error_pos: Option<usize>,
     depth: u32,
+    /// Height of the tallest finished child of the open node.
+    height: u32,
+    /// What is left after the nesting limit was hit.
+    skipped: Vec<LexToken>,
+    /// See [`Self::after_group`]; filled on first use.
+    groups: OnceCell<Vec<u32>>,
+    /// See [`Context`].
+    pub(crate) context: Context,
+}
+
+/// What surrounds the current token. Brackets start afresh.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent of each other
+pub(crate) struct Context {
     /// `|` ends the current construct instead of continuing it.
     pub(crate) no_pipe: bool,
     /// `{` starts a block instead of a map projection.
     pub(crate) no_brace: bool,
+    /// In `GRAPH ref` as an operand, which others may follow.
+    pub(crate) in_object: bool,
     /// `IN` ends the current construct instead of testing membership.
     pub(crate) no_in: bool,
     /// Inside `FROM`, where a comma may start another graph source.
     pub(crate) in_from: bool,
+    /// In the name of a new graph, which its type must follow.
+    pub(crate) in_create: bool,
+    /// In the value of a definition, which a query must follow.
+    pub(crate) in_definition: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -160,10 +218,10 @@ impl<'a> Parser<'a> {
             errors: Vec::new(),
             error_pos: None,
             depth: 0,
-            no_pipe: false,
-            no_brace: false,
-            no_in: false,
-            in_from: false,
+            height: 0,
+            skipped: Vec::new(),
+            groups: OnceCell::new(),
+            context: Context::default(),
         }
     }
 
@@ -207,10 +265,16 @@ impl<'a> Parser<'a> {
     /// A name that GQL does not reserve. Used where a name may follow
     /// another operand directly, so that `USE $$g FINISH` works.
     pub(crate) fn nth_free_name(&self, n: usize) -> bool {
+        let Some(token) = self.tokens.get(self.pos + n) else {
+            return false;
+        };
+        let is_other_word = token.keyword == SyntaxKind::IDENT;
+        let is_reserved = token.gql_reserved
+            || (is_other_word && crate::kind::is_gql_reserved(&self.src[token.range]));
         self.nth_name(n)
-            && !self.tokens[self.pos + n].gql_reserved
+            && !is_reserved
             && !matches!(
-                self.nth(n),
+                token.keyword,
                 SyntaxKind::MERGE_KW
                     | SyntaxKind::UNWIND_KW
                     | SyntaxKind::ON_KW
@@ -242,7 +306,11 @@ impl<'a> Parser<'a> {
 
     /// No trivia between the current token and the next.
     pub(crate) fn joined(&self) -> bool {
-        match self.tokens.get(self.pos..self.pos + 2) {
+        self.nth_joined(0)
+    }
+
+    pub(crate) fn nth_joined(&self, n: usize) -> bool {
+        match self.tokens.get(self.pos + n..self.pos + n + 2) {
             Some([a, b]) => a.range.end() == b.range.start(),
             _ => false,
         }
@@ -255,28 +323,20 @@ impl<'a> Parser<'a> {
 
     /// Index just past the bracket that closes the one `n` tokens ahead.
     pub(crate) fn after_group(&self, n: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        for i in n.. {
-            match self.nth(i) {
-                SyntaxKind::L_PAREN | SyntaxKind::L_BRACK | SyntaxKind::L_BRACE => depth += 1,
-                SyntaxKind::R_PAREN | SyntaxKind::R_BRACK | SyntaxKind::R_BRACE => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i + 1);
-                    }
-                }
-                SyntaxKind::EOF => return None,
-                _ => {}
-            }
-        }
-        None
+        let groups = self.groups.get_or_init(|| groups(&self.tokens));
+        let end = *groups.get(self.pos + n)? as usize;
+        (end > 0).then(|| end - self.pos)
     }
 
     // --- Consuming ----------------------------------------------------
 
     /// Consume the current token as `kind`, which it must be.
     pub(crate) fn bump(&mut self, kind: SyntaxKind) {
-        debug_assert!(self.at(kind), "at {:?}, not {kind:?}", self.current());
+        let current = self.current();
+        debug_assert!(
+            current == kind || !self.skipped.is_empty(),
+            "at {current:?}, not {kind:?}"
+        );
         self.push_token(kind);
     }
 
@@ -288,12 +348,29 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Consume the current token as a name, even if it is a reserved word:
+    /// after this, a keyword in the tree is always used as one.
+    pub(crate) fn bump_name(&mut self) {
+        if self
+            .tokens
+            .get(self.pos)
+            .is_some_and(|t| t.kind.is_keyword())
+        {
+            self.push_token(SyntaxKind::IDENT);
+        } else {
+            self.bump_any();
+        }
+    }
+
     /// Consume the current token as the keyword it spells.
     pub(crate) fn bump_keyword(&mut self) {
         self.push_token(self.current());
     }
 
     fn push_token(&mut self, kind: SyntaxKind) {
+        if self.at_end() {
+            return;
+        }
         self.events.push(Event::Token { kind });
         self.pos += 1;
     }
@@ -330,7 +407,7 @@ impl<'a> Parser<'a> {
     pub(crate) fn key(&mut self, code: u16, message: &str) -> bool {
         let hit = self.at_key();
         if hit {
-            self.bump_any();
+            self.bump_name();
         } else {
             self.error(code, message);
         }
@@ -380,13 +457,10 @@ impl<'a> Parser<'a> {
 
     // --- Structure ----------------------------------------------------
 
-    /// Run `f` one level deeper, or report and return `None` at the limit.
+    /// Run `f` one level deeper, or give up and return `None`.
     pub(crate) fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if self.depth >= MAX_DEPTH {
-            self.error(
-                syntax_codes::EXPR_NESTING_LIMIT,
-                "nesting exceeds the parser limit",
-            );
+            self.give_up();
             return None;
         }
         self.depth += 1;
@@ -395,12 +469,34 @@ impl<'a> Parser<'a> {
         Some(out)
     }
 
+    /// Report that the input is nested too deeply. The parser then sees the
+    /// end of the input, so that every open rule finishes at once.
+    fn give_up(&mut self) {
+        self.error(
+            syntax_codes::EXPR_NESTING_LIMIT,
+            "nesting exceeds the parser limit",
+        );
+        self.skipped.extend(self.tokens.drain(self.pos..));
+        self.error_pos = Some(self.pos);
+    }
+
+    /// Consume what [`Self::give_up`] skipped.
+    pub(crate) fn finish_skipped(&mut self) {
+        if self.skipped.is_empty() {
+            return;
+        }
+        let m = self.start();
+        for token in std::mem::take(&mut self.skipped) {
+            self.events.push(Event::Token { kind: token.kind });
+        }
+        m.complete(self, SyntaxKind::ERROR);
+    }
+
     /// Run `f` inside brackets, where `|` and `{` have their usual meaning.
     pub(crate) fn bracketed<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = (self.no_pipe, self.no_brace, self.no_in, self.in_from);
-        (self.no_pipe, self.no_brace, self.no_in, self.in_from) = (false, false, false, false);
+        let saved = std::mem::take(&mut self.context);
         let out = f(self);
-        (self.no_pipe, self.no_brace, self.no_in, self.in_from) = saved;
+        self.context = saved;
         out
     }
 
@@ -410,7 +506,10 @@ impl<'a> Parser<'a> {
             kind: SyntaxKind::ERROR,
             forward_parent: 0,
         });
-        Marker { pos }
+        Marker {
+            pos,
+            siblings: std::mem::take(&mut self.height),
+        }
     }
 
     pub(crate) fn position(&self) -> usize {
@@ -441,24 +540,60 @@ const RECOVERY_STOP: TokenSet = TokenSet::new(&[
     SyntaxKind::SESSION_KW,
 ]);
 
+/// For each opening bracket the index after the one that closes it, else 0.
+fn groups(tokens: &[LexToken]) -> Vec<u32> {
+    let mut ends = vec![0; tokens.len()];
+    let mut open = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        match token.kind {
+            SyntaxKind::L_PAREN | SyntaxKind::L_BRACK | SyntaxKind::L_BRACE => open.push(i),
+            SyntaxKind::R_PAREN | SyntaxKind::R_BRACK | SyntaxKind::R_BRACE => {
+                if let Some(start) = open.pop() {
+                    ends[start] = u32::try_from(i + 1).expect("token count fits u32");
+                }
+            }
+            _ => {}
+        }
+    }
+    ends
+}
+
 /// An open node; must be completed or abandoned.
 #[must_use = "a marker must be completed or abandoned"]
 pub(crate) struct Marker {
     pos: u32,
+    /// Height of the tallest finished sibling before it.
+    siblings: u32,
 }
 
 impl Marker {
     pub(crate) fn complete(self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
+        self.complete_with(p, kind, NODE_HEIGHT)
+    }
+
+    /// Complete an `AND`, `OR` or `XOR`.
+    pub(crate) fn complete_logic(self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
+        self.complete_with(p, kind, LOGIC_HEIGHT)
+    }
+
+    fn complete_with(self, p: &mut Parser<'_>, kind: SyntaxKind, own: u32) -> CompletedMarker {
         if let Event::Start { kind: slot, .. } = &mut p.events[self.pos as usize] {
             *slot = kind;
         }
         p.events.push(Event::Finish);
-        CompletedMarker { pos: self.pos }
+        let height = p.height + own;
+        p.height = self.siblings.max(height);
+        CompletedMarker {
+            pos: self.pos,
+            siblings: self.siblings,
+            height,
+        }
     }
 
     /// Drop the node; its children join the parent.
     pub(crate) fn abandon(self, p: &mut Parser<'_>) {
         p.events[self.pos as usize] = Event::Abandoned;
+        p.height = p.height.max(self.siblings);
     }
 }
 
@@ -466,16 +601,25 @@ impl Marker {
 #[derive(Debug, Copy, Clone)]
 pub(crate) struct CompletedMarker {
     pos: u32,
+    siblings: u32,
+    height: u32,
 }
 
 impl CompletedMarker {
-    /// Open a node that contains this one.
+    /// Open a node that contains this one, which was completed last.
     pub(crate) fn precede(self, p: &mut Parser<'_>) -> Marker {
+        if self.height >= MAX_HEIGHT {
+            p.give_up();
+        }
         let outer = p.start();
         if let Event::Start { forward_parent, .. } = &mut p.events[self.pos as usize] {
             *forward_parent = outer.pos - self.pos;
         }
-        outer
+        p.height = self.height;
+        Marker {
+            siblings: self.siblings,
+            ..outer
+        }
     }
 }
 

@@ -10,6 +10,9 @@
 //! - [`pattern`]: graph patterns.
 //! - [`expression`] and [`types`]: values and value types.
 
+// Rules name dozens of token kinds each.
+#![allow(clippy::enum_glob_use)]
+
 pub(crate) mod catalog;
 pub(crate) mod clause;
 pub(crate) mod expression;

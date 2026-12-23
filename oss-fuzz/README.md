@@ -2,8 +2,8 @@
 
 Artifacts ready for upstream submission to
 [google/oss-fuzz](https://github.com/google/oss-fuzz). Nothing here is
-consumed by cyrs's own CI — our PR-gate fuzz-smoke and nightly 24 h runs
-invoke `cargo fuzz` directly (see `.github/scripts/fuzz.sh`).
+consumed by cyrs's own CI — its runs go through
+`.github/scripts/fuzz.sh`.
 
 | File | Purpose |
 |------|---------|
@@ -26,7 +26,7 @@ The upstream flow, per
    python infra/helper.py build_image cyrs
    python infra/helper.py build_fuzzers --sanitizer address cyrs
    python infra/helper.py check_build cyrs
-   python infra/helper.py run_fuzzer cyrs fuzz_parser
+   python infra/helper.py run_fuzzer cyrs text
    ```
 4. Open a PR against `google/oss-fuzz:master` with the cyrs maintainer
    (currently `phallsignup@gmail.com`) as the primary contact.
@@ -50,4 +50,4 @@ gsutil -m rsync -d \
 Crash reproducers live under
 `gs://cyrs-corpus.clusterfuzz-external.appspot.com/libFuzzer/cyrs_<target>/fuzzer_stats`
 and are linked from the ClusterFuzz dashboard for each report. See
-`docs/fuzz-runbook.md` for the triage playbook.
+`fuzz/README.md` for what to do with a crash.

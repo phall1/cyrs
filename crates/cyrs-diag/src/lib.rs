@@ -5,7 +5,6 @@
 //! JSON, LSP) live here so no downstream crate reinvents them.
 
 #![forbid(unsafe_code)]
-#![doc(html_root_url = "https://docs.rs/cyrs-diag/0.0.1")]
 
 pub mod codes;
 pub mod json;
@@ -16,7 +15,7 @@ pub mod render;
 pub use codes::DiagCode;
 pub use json::{to_json, to_json_string, to_ndjson};
 #[cfg(feature = "lsp")]
-pub use lsp::{to_lsp, to_lsp_all, to_lsp_all_lints, to_lsp_lint};
+pub use lsp::{to_lsp, to_lsp_range};
 pub use render::{render_text, render_text_stderr, render_text_string};
 
 use cyrs_syntax::TextRange;
@@ -234,33 +233,9 @@ impl DiagnosticsSink {
         self.items
     }
 
-    /// `true` iff at least one error-severity diagnostic is present.
-    /// Used by `cypher check` to set the exit code.
-    #[must_use]
-    pub fn has_errors(&self) -> bool {
-        self.items.iter().any(|d| d.severity == Severity::Error)
-    }
-
-    /// Move every diagnostic out of the sink.  Leaves the sink empty.
-    pub fn drain(&mut self) -> impl Iterator<Item = Diagnostic> + '_ {
-        self.items.drain(..)
-    }
-
     /// Absorb an iterator of diagnostics into the sink.
     pub fn extend(&mut self, iter: impl IntoIterator<Item = Diagnostic>) {
         self.items.extend(iter);
-    }
-
-    /// Number of diagnostics currently held.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    /// `true` when the sink holds no diagnostics.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
     }
 }
 

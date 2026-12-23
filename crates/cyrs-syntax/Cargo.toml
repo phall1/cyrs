@@ -24,11 +24,8 @@ name = "cyrs_syntax"
 serde       = ["dep:serde", "text-size/serde"]
 
 [dev-dependencies]
-expect-test       = { workspace = true }
-insta             = { workspace = true }
 cyrs-testkit    = { workspace = true }
 proptest          = { workspace = true }
-pretty_assertions = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

@@ -80,7 +80,7 @@ pub(crate) fn path_prefix(p: &mut Parser<'_>) -> bool {
     if matches!(p.current(), PATH_KW | PATHS_KW) {
         p.bump_keyword();
     }
-    if matches!(p.current(), GROUP_KW | GROUPS_KW) {
+    if matches!(p.current(), GROUP_KW | GROUPS_KW) && p.nth(1) != BY_KW {
         p.bump_keyword();
     }
     m.complete(p, PATH_SELECTOR);
@@ -95,11 +95,11 @@ fn path(p: &mut Parser<'_>, cx: PatternContext) {
     let m = p.start();
     let term = p.start();
     path_term(p, cx);
-    let union = p.at(PIPE) && !p.no_pipe;
+    let union = p.at(PIPE) && !p.context.no_pipe;
     if cx == PatternContext::Match && (union || p.at(MULTISET_ALT)) {
         let first = term.complete(p, PATH_TERM);
         let alternation = first.precede(p);
-        while (p.at(PIPE) && !p.no_pipe) || p.at(MULTISET_ALT) {
+        while (p.at(PIPE) && !p.context.no_pipe) || p.at(MULTISET_ALT) {
             p.bump_keyword();
             let term = p.start();
             path_term(p, cx);
@@ -304,7 +304,8 @@ pub(crate) fn edge_follows(p: &Parser<'_>, n: usize) -> bool {
         ARROW_L | ARROW_R | TILDE => true,
         LT => p.nth(n + 1) == TILDE,
         MINUS => match p.nth(n + 1) {
-            MINUS | ARROW_R | SLASH => true,
+            MINUS => p.nth_joined(n),
+            ARROW_R | SLASH => true,
             L_BRACK => p
                 .after_group(n + 1)
                 .is_some_and(|end| matches!(p.nth(end), MINUS | ARROW_R)),
@@ -441,9 +442,9 @@ pub(crate) fn label_expr(p: &mut Parser<'_>, kind: SyntaxKind) {
 }
 
 pub(crate) fn label_expr_body(p: &mut Parser<'_>, kind: SyntaxKind) {
-    let simple = p.at_key() && !(p.nth(1) == AMP || (p.nth(1) == PIPE && !p.no_pipe));
+    let simple = p.at_key() && !(p.nth(1) == AMP || (p.nth(1) == PIPE && !p.context.no_pipe));
     if simple {
-        p.bump_any();
+        p.bump_name();
         while p.eat(COLON) {
             p.key(sc::EXPECTED_LABEL, "expected label after ':'");
         }
@@ -461,7 +462,7 @@ pub(crate) fn label_expr_body(p: &mut Parser<'_>, kind: SyntaxKind) {
 
 fn label_or(p: &mut Parser<'_>) {
     let Some(mut lhs) = label_and(p) else { return };
-    while p.at(PIPE) && !p.no_pipe {
+    while p.at(PIPE) && !p.context.no_pipe {
         let m = lhs.precede(p);
         p.bump(PIPE);
         p.eat(COLON); // `:A|:B`, pre-9 Cypher.
@@ -511,7 +512,7 @@ fn label_unary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             LABEL_PAREN_EXPR
         }
         _ if p.at_key() => {
-            p.bump_any();
+            p.bump_name();
             NAME
         }
         _ => {
@@ -647,7 +648,7 @@ fn simplified_label(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         );
         SIMPLIFIED_PAREN
     } else if p.at_key() {
-        p.bump_any();
+        p.bump_name();
         NAME
     } else {
         m.abandon(p);

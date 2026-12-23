@@ -1,0 +1,5818 @@
+MATCH (n) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (p:Person) RETURN p
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME p
+            LABEL_EXPR : Person
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR p
+====
+MATCH (a), (b), (c) RETURN a, b, c
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      ,
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME b
+            )
+      ,
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME c
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+          ,
+          RETURN_ITEM
+            VAR_EXPR c
+====
+OPTIONAL MATCH (a:Person {name: 'Alice'}) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    OPTIONAL_MATCH_CLAUSE
+      OPTIONAL_KW
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            LABEL_EXPR : Person
+            PROPERTY_MAP
+              {
+              name
+              :
+              LITERAL_EXPR 'Alice'
+              }
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (n) WHERE n.age > 18 RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        BINARY_EXPR
+          PROP_ACCESS_EXPR
+            VAR_EXPR n
+            .
+            age
+          >
+          LITERAL_EXPR 18
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+RETURN 1
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+====
+MATCH (n) RETURN DISTINCT n.name
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      DISTINCT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+====
+MATCH (n) RETURN *
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM *
+====
+MATCH (n) RETURN n.name ORDER BY n.age DESC SKIP 1 LIMIT 5
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+        ORDER_BY
+          ORDER_KW
+          BY_KW
+          ORDER_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              age
+            DESC_KW
+        SKIP_SUBCLAUSE
+          SKIP_KW
+          LITERAL_EXPR 1
+        LIMIT_SUBCLAUSE
+          LIMIT_KW
+          LITERAL_EXPR 5
+====
+MATCH (n) RETURN n.name AS name
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+            AS_KW
+            name
+====
+MATCH (n:Person) WITH n.name AS name RETURN name
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    WITH_CLAUSE
+      WITH_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+            AS_KW
+            name
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR name
+====
+MATCH (n) WITH n WHERE n.age > 21 RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    WITH_CLAUSE
+      WITH_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+        WHERE_CLAUSE
+          WHERE_KW
+          BINARY_EXPR
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              age
+            >
+            LITERAL_EXPR 21
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n) WITH n ORDER BY n.name LIMIT 5 RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    WITH_CLAUSE
+      WITH_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+        ORDER_BY
+          ORDER_KW
+          BY_KW
+          ORDER_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+        LIMIT_SUBCLAUSE
+          LIMIT_KW
+          LITERAL_EXPR 5
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+UNWIND [1, 2, 3] AS x RETURN x
+----
+SOURCE_FILE
+  STATEMENT
+    UNWIND_CLAUSE
+      UNWIND_KW
+      LIST_LITERAL
+        [
+        LITERAL_EXPR 1
+        ,
+        LITERAL_EXPR 2
+        ,
+        LITERAL_EXPR 3
+        ]
+      AS_KW
+      NAME x
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR x
+====
+CREATE (n:Person {name: 'Alice'})
+----
+SOURCE_FILE
+  STATEMENT
+    CREATE_CLAUSE
+      CREATE_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            PROPERTY_MAP
+              {
+              name
+              :
+              LITERAL_EXPR 'Alice'
+              }
+            )
+====
+MERGE (n:Person {name: 'A'}) ON CREATE SET n.created = 1 ON MATCH SET n.seen = 1 RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MERGE_CLAUSE
+      MERGE_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            PROPERTY_MAP
+              {
+              name
+              :
+              LITERAL_EXPR 'A'
+              }
+            )
+      MERGE_ACTION
+        ON_KW
+        CREATE_KW
+        SET_CLAUSE
+          SET_KW
+          SET_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              created
+            =
+            LITERAL_EXPR 1
+      MERGE_ACTION
+        ON_KW
+        MATCH_KW
+        SET_CLAUSE
+          SET_KW
+          SET_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              seen
+            =
+            LITERAL_EXPR 1
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:Person) SET n.active = true
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    SET_CLAUSE
+      SET_KW
+      SET_ITEM
+        PROP_ACCESS_EXPR
+          VAR_EXPR n
+          .
+          active
+        =
+        LITERAL_EXPR TRUE_KW
+====
+MATCH (n) SET n:Admin
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    SET_CLAUSE
+      SET_KW
+      SET_ITEM
+        VAR_EXPR n
+        LABEL_EXPR : Admin
+====
+MATCH (n:Person) REMOVE n.age
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    REMOVE_CLAUSE
+      REMOVE_KW
+      REMOVE_ITEM
+        PROP_ACCESS_EXPR
+          VAR_EXPR n
+          .
+          age
+====
+MATCH (n) REMOVE n:Admin
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    REMOVE_CLAUSE
+      REMOVE_KW
+      REMOVE_ITEM
+        VAR_EXPR n
+        LABEL_EXPR : Admin
+====
+MATCH (n:Person) DELETE n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    DELETE_CLAUSE
+      DELETE_KW
+      VAR_EXPR n
+====
+MATCH (n:Person) DETACH DELETE n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    DELETE_CLAUSE
+      DETACH_KW
+      DELETE_KW
+      VAR_EXPR n
+====
+MATCH () RETURN 1
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+====
+MATCH (n:Person:Employee) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person : Employee
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:Person {name: 'Alice', age: 30}) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            PROPERTY_MAP
+              {
+              name
+              :
+              LITERAL_EXPR 'Alice'
+              ,
+              age
+              :
+              LITERAL_EXPR 30
+              }
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (a)-[r]-(b) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              NAME r
+              ]
+            -
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+MATCH (a)-[:KNOWS]->(b) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : KNOWS
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+MATCH (a)<-[:KNOWS]-(b) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            <-
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : KNOWS
+              ]
+            -
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+MATCH (a)-[r:KNOWS {since: 2020}]->(b) RETURN r
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              NAME r
+              REL_TYPE_EXPR : KNOWS
+              PROPERTY_MAP
+                {
+                since
+                :
+                LITERAL_EXPR 2020
+                }
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR r
+====
+MATCH (a)-[:R1]->(b)-[:R2]->(c) RETURN a, b, c
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : R1
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : R2
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME c
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+          ,
+          RETURN_ITEM
+            VAR_EXPR c
+====
+MATCH (a)-[:KNOWS*1..3]->(b) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : KNOWS
+              REL_LENGTH * 1 .. 3
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+MATCH (a)-[r:KNOWS*]->(b) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              NAME r
+              REL_TYPE_EXPR : KNOWS
+              REL_LENGTH *
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH p = (a)-[:KNOWS]->(b) RETURN p
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        NAMED_PATTERN_PART
+          NAME p
+          =
+          PATTERN_PART
+            NODE_PATTERN
+              (
+              NAME a
+              )
+            REL_PATTERN
+              -
+              REL_DETAIL
+                [
+                REL_TYPE_EXPR : KNOWS
+                ]
+              ->
+            NODE_PATTERN
+              (
+              NAME b
+              )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR p
+====
+MATCH p = shortestPath((a)-[:KNOWS*]->(b)) RETURN p
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        NAMED_PATTERN_PART
+          NAME p
+          =
+          SHORTEST_PATH_PATTERN
+            SHORTESTPATH_KW
+            (
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME a
+                )
+              REL_PATTERN
+                -
+                REL_DETAIL
+                  [
+                  REL_TYPE_EXPR : KNOWS
+                  REL_LENGTH *
+                  ]
+                ->
+              NODE_PATTERN
+                (
+                NAME b
+                )
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR p
+====
+MATCH p = allShortestPaths((a)-[:KNOWS*1..5]->(b)) RETURN p
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        NAMED_PATTERN_PART
+          NAME p
+          =
+          SHORTEST_PATH_PATTERN
+            ALLSHORTESTPATHS_KW
+            (
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME a
+                )
+              REL_PATTERN
+                -
+                REL_DETAIL
+                  [
+                  REL_TYPE_EXPR : KNOWS
+                  REL_LENGTH * 1 .. 5
+                  ]
+                ->
+              NODE_PATTERN
+                (
+                NAME b
+                )
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR p
+====
+MATCH shortestPath((a)-[*]->(b)) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        SHORTEST_PATH_PATTERN
+          SHORTESTPATH_KW
+          (
+          PATTERN_PART
+            NODE_PATTERN
+              (
+              NAME a
+              )
+            REL_PATTERN
+              -
+              REL_DETAIL
+                [
+                REL_LENGTH *
+                ]
+              ->
+            NODE_PATTERN
+              (
+              NAME b
+              )
+          )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+RETURN 42
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 42
+====
+RETURN 3.14
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 3.14
+====
+RETURN 'hello'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 'hello'
+====
+RETURN TRUE, FALSE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR TRUE_KW
+          ,
+          RETURN_ITEM
+            LITERAL_EXPR FALSE_KW
+====
+RETURN NULL
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR NULL_KW
+====
+RETURN $name
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PARAM_EXPR $name
+====
+RETURN [1, 2, 3]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              LITERAL_EXPR 1
+              ,
+              LITERAL_EXPR 2
+              ,
+              LITERAL_EXPR 3
+              ]
+====
+RETURN []
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL [ ]
+====
+RETURN {a: 1, b: 'two'}
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_LITERAL
+              {
+              a
+              :
+              LITERAL_EXPR 1
+              ,
+              b
+              :
+              LITERAL_EXPR 'two'
+              }
+====
+MATCH (n) RETURN n { .name, .age }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . name
+              ,
+              MAP_PROJECTION_ITEM . age
+              }
+====
+MATCH (n) RETURN n { full_name: n.name, .age }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM
+                full_name
+                :
+                PROP_ACCESS_EXPR
+                  VAR_EXPR n
+                  .
+                  name
+              ,
+              MAP_PROJECTION_ITEM . age
+              }
+====
+MATCH (n) RETURN n { .* }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . *
+              }
+====
+MATCH (n) RETURN n { * }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM *
+              }
+====
+MATCH (n) RETURN n { .name, age: 30, .*, * }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . name
+              ,
+              MAP_PROJECTION_ITEM
+                age
+                :
+                LITERAL_EXPR 30
+              ,
+              MAP_PROJECTION_ITEM . *
+              ,
+              MAP_PROJECTION_ITEM *
+              }
+====
+MATCH (n) RETURN n { }
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              }
+====
+RETURN { a: 1, b: 2 }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_LITERAL
+              {
+              a
+              :
+              LITERAL_EXPR 1
+              ,
+              b
+              :
+              LITERAL_EXPR 2
+              }
+====
+MATCH (n) RETURN n.name
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+====
+RETURN a[0]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            INDEX_EXPR
+              VAR_EXPR a
+              [
+              LITERAL_EXPR 0
+              ]
+====
+RETURN xs[0]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            INDEX_EXPR
+              VAR_EXPR xs
+              [
+              LITERAL_EXPR 0
+              ]
+====
+RETURN xs[-1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            INDEX_EXPR
+              VAR_EXPR xs
+              [
+              UNARY_EXPR
+                -
+                LITERAL_EXPR 1
+              ]
+====
+RETURN xs[0..3]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              LITERAL_EXPR 0
+              ..
+              LITERAL_EXPR 3
+              ]
+====
+RETURN xs[..3]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              ..
+              LITERAL_EXPR 3
+              ]
+====
+RETURN xs[0..]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              LITERAL_EXPR 0
+              ..
+              ]
+====
+RETURN xs[0..3][0]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            INDEX_EXPR
+              SLICE_EXPR
+                VAR_EXPR xs
+                [
+                LITERAL_EXPR 0
+                ..
+                LITERAL_EXPR 3
+                ]
+              [
+              LITERAL_EXPR 0
+              ]
+====
+RETURN [x IN [1, 2, 3]]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ,
+                LITERAL_EXPR 3
+                ]
+              ]
+====
+RETURN [x IN [1, 2, 3] WHERE x > 1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ,
+                LITERAL_EXPR 3
+                ]
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 1
+              ]
+====
+RETURN [x IN [1, 2, 3] | x + 1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ,
+                LITERAL_EXPR 3
+                ]
+              |
+              BINARY_EXPR
+                VAR_EXPR x
+                +
+                LITERAL_EXPR 1
+              ]
+====
+RETURN [x IN [1, 2, 3] WHERE x > 1 | x + 1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ,
+                LITERAL_EXPR 3
+                ]
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 1
+              |
+              BINARY_EXPR
+                VAR_EXPR x
+                +
+                LITERAL_EXPR 1
+              ]
+====
+RETURN count(n)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR count
+              (
+              ARG_LIST
+                VAR_EXPR n
+              )
+====
+MATCH (n) RETURN count(DISTINCT n)
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR count
+              (
+              DISTINCT_KW
+              ARG_LIST
+                VAR_EXPR n
+              )
+====
+RETURN count(*)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR count
+              (
+              ARG_LIST *
+              )
+====
+RETURN (1 + 2) * 3
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              PAREN_EXPR
+                (
+                BINARY_EXPR
+                  LITERAL_EXPR 1
+                  +
+                  LITERAL_EXPR 2
+                )
+              *
+              LITERAL_EXPR 3
+====
+RETURN ANY(x IN xs WHERE x > 0)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              ANY_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 0
+              )
+====
+RETURN ALL(x IN xs)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              ALL_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              )
+====
+RETURN NONE(x IN xs WHERE x.foo = 'bar')
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              NONE_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                PROP_ACCESS_EXPR
+                  VAR_EXPR x
+                  .
+                  foo
+                =
+                LITERAL_EXPR 'bar'
+              )
+====
+RETURN SINGLE(x IN xs WHERE x < 10)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              SINGLE_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                <
+                LITERAL_EXPR 10
+              )
+====
+RETURN EXISTS((a)-->(b))
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_PREDICATE
+              EXISTS_KW
+              (
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              )
+====
+RETURN EXISTS((a:Person)-[:KNOWS]->(b:Person))
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_PREDICATE
+              EXISTS_KW
+              (
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    LABEL_EXPR : Person
+                    )
+                  REL_PATTERN
+                    -
+                    REL_DETAIL
+                      [
+                      REL_TYPE_EXPR : KNOWS
+                      ]
+                    ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    LABEL_EXPR : Person
+                    )
+              )
+====
+MATCH (a) WHERE EXISTS((a)-->(:Movie)) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          EXISTS_KW
+          (
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME a
+                )
+              REL_PATTERN - ->
+              NODE_PATTERN
+                (
+                LABEL_EXPR : Movie
+                )
+          )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (n) RETURN exists(n.prop)
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR exists
+              (
+              ARG_LIST
+                PROP_ACCESS_EXPR
+                  VAR_EXPR n
+                  .
+                  prop
+              )
+====
+MATCH (a) WHERE (a)-->(:Movie) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME a
+                )
+              REL_PATTERN - ->
+              NODE_PATTERN
+                (
+                LABEL_EXPR : Movie
+                )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (a) WHERE NOT (a)-->(:Villain) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        UNARY_EXPR
+          NOT_KW
+          PATTERN_PREDICATE
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME a
+                  )
+                REL_PATTERN - ->
+                NODE_PATTERN
+                  (
+                  LABEL_EXPR : Villain
+                  )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (n) WHERE (n) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PAREN_EXPR
+          (
+          VAR_EXPR n
+          )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (a) WHERE ()-->() RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN ( )
+              REL_PATTERN - ->
+              NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (n) WHERE (n)<-[]-() RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME n
+                )
+              REL_PATTERN
+                <-
+                REL_DETAIL [ ]
+                -
+              NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (a) RETURN (a.name)
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PAREN_EXPR
+              (
+              PROP_ACCESS_EXPR
+                VAR_EXPR a
+                .
+                name
+              )
+====
+RETURN 1 + 2 * 3
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              LITERAL_EXPR 1
+              +
+              BINARY_EXPR
+                LITERAL_EXPR 2
+                *
+                LITERAL_EXPR 3
+====
+RETURN 2 ^ 3 ^ 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              BINARY_EXPR
+                LITERAL_EXPR 2
+                ^
+                LITERAL_EXPR 3
+              ^
+              LITERAL_EXPR 2
+====
+MATCH (n) WHERE n.age >= 18 RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        BINARY_EXPR
+          PROP_ACCESS_EXPR
+            VAR_EXPR n
+            .
+            age
+          >=
+          LITERAL_EXPR 18
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+RETURN NOT a OR b AND c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              UNARY_EXPR
+                NOT_KW
+                VAR_EXPR a
+              OR_KW
+              BINARY_EXPR
+                VAR_EXPR b
+                AND_KW
+                VAR_EXPR c
+====
+RETURN a STARTS WITH 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              VAR_EXPR a
+              STARTS_KW
+              WITH_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN a ENDS WITH 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              VAR_EXPR a
+              ENDS_KW
+              WITH_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN a CONTAINS 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              VAR_EXPR a
+              CONTAINS_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN a =~ 'r.*'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            REGEX_MATCH_EXPR
+              VAR_EXPR a
+              =~
+              LITERAL_EXPR 'r.*'
+====
+RETURN -1
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            UNARY_EXPR
+              -
+              LITERAL_EXPR 1
+====
+RETURN NOT a
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            UNARY_EXPR
+              NOT_KW
+              VAR_EXPR a
+====
+RETURN a IS NULL
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_NULL_EXPR
+              VAR_EXPR a
+              IS_KW
+              NULL_KW
+====
+RETURN a IS NOT NULL
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_NULL_EXPR
+              VAR_EXPR a
+              IS_KW
+              NOT_KW
+              NULL_KW
+====
+MATCH (n) WHERE n.age IN n.ages RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        IN_EXPR
+          PROP_ACCESS_EXPR
+            VAR_EXPR n
+            .
+            age
+          IN_KW
+          PROP_ACCESS_EXPR
+            VAR_EXPR n
+            .
+            ages
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+RETURN 1;
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+  ;
+====
+RETURN 1; RETURN 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+  ;
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 2
+====
+MATCH (n) RETURN n; MATCH (m) RETURN m;
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+  ;
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME m
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR m
+  ;
+====
+MATCH (a) RETURN [(a)-->(b) | b.name]
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              PROP_ACCESS_EXPR
+                VAR_EXPR b
+                .
+                name
+              ]
+====
+MATCH (a) RETURN [(a)-[r:KNOWS|LIKES]->(b:Person {x: 1}) WHERE b.age > 1 | r]
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN
+                    -
+                    REL_DETAIL
+                      [
+                      NAME r
+                      REL_TYPE_EXPR
+                        :
+                        LABEL_DISJUNCTION_EXPR
+                          NAME KNOWS
+                          |
+                          NAME LIKES
+                      ]
+                    ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    LABEL_EXPR : Person
+                    PROPERTY_MAP
+                      {
+                      x
+                      :
+                      LITERAL_EXPR 1
+                      }
+                    )
+              WHERE_CLAUSE
+                WHERE_KW
+                BINARY_EXPR
+                  PROP_ACCESS_EXPR
+                    VAR_EXPR b
+                    .
+                    age
+                  >
+                  LITERAL_EXPR 1
+              |
+              VAR_EXPR r
+              ]
+====
+MATCH (a) RETURN [p = (a)<-[:R]-() | length(p)]
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                NAMED_PATTERN_PART
+                  NAME p
+                  =
+                  PATTERN_PART
+                    NODE_PATTERN
+                      (
+                      NAME a
+                      )
+                    REL_PATTERN
+                      <-
+                      REL_DETAIL
+                        [
+                        REL_TYPE_EXPR : R
+                        ]
+                      -
+                    NODE_PATTERN ( )
+              |
+              FUNCTION_CALL
+                VAR_EXPR length
+                (
+                ARG_LIST
+                  VAR_EXPR p
+                )
+              ]
+====
+RETURN [(a)-->(b) | b]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              VAR_EXPR b
+              ]
+====
+RETURN [(a)--(b) | b]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN - -
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              VAR_EXPR b
+              ]
+====
+RETURN [(a)<--(b) | b]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN <- -
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              VAR_EXPR b
+              ]
+====
+RETURN [(a)-[:R*1..2]->(b) WHERE b.x | b]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN
+                    -
+                    REL_DETAIL
+                      [
+                      REL_TYPE_EXPR : R
+                      REL_LENGTH * 1 .. 2
+                      ]
+                    ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              WHERE_CLAUSE
+                WHERE_KW
+                PROP_ACCESS_EXPR
+                  VAR_EXPR b
+                  .
+                  x
+              |
+              VAR_EXPR b
+              ]
+====
+RETURN [(:L)-->() | 1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    LABEL_EXPR : L
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN ( )
+              |
+              LITERAL_EXPR 1
+              ]
+====
+RETURN [({k: [1, 2]})-->(b) | b]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    PROPERTY_MAP
+                      {
+                      k
+                      :
+                      LIST_LITERAL
+                        [
+                        LITERAL_EXPR 1
+                        ,
+                        LITERAL_EXPR 2
+                        ]
+                      }
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              VAR_EXPR b
+              ]
+====
+RETURN [p = (a)-->(b) | p]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                NAMED_PATTERN_PART
+                  NAME p
+                  =
+                  PATTERN_PART
+                    NODE_PATTERN
+                      (
+                      NAME a
+                      )
+                    REL_PATTERN - ->
+                    NODE_PATTERN
+                      (
+                      NAME b
+                      )
+              |
+              VAR_EXPR p
+              ]
+====
+RETURN [(a)]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              PAREN_EXPR
+                (
+                VAR_EXPR a
+                )
+              ]
+====
+RETURN [(a), (b)]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              PAREN_EXPR
+                (
+                VAR_EXPR a
+                )
+              ,
+              PAREN_EXPR
+                (
+                VAR_EXPR b
+                )
+              ]
+====
+RETURN [(1 + 2) - 3]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              BINARY_EXPR
+                PAREN_EXPR
+                  (
+                  BINARY_EXPR
+                    LITERAL_EXPR 1
+                    +
+                    LITERAL_EXPR 2
+                  )
+                -
+                LITERAL_EXPR 3
+              ]
+====
+RETURN [(a)-->(b)]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              PATTERN_PREDICATE
+                PATTERN
+                  PATTERN_PART
+                    NODE_PATTERN
+                      (
+                      NAME a
+                      )
+                    REL_PATTERN - ->
+                    NODE_PATTERN
+                      (
+                      NAME b
+                      )
+              ]
+====
+RETURN [p = (a)]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              BINARY_EXPR
+                VAR_EXPR p
+                =
+                PAREN_EXPR
+                  (
+                  VAR_EXPR a
+                  )
+              ]
+====
+RETURN [x IN xs | x]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              |
+              VAR_EXPR x
+              ]
+====
+MATCH (first) RETURN [(first)-->(b) | b]
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME first
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME first
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              |
+              VAR_EXPR b
+              ]
+====
+MATCH (a) RETURN [last = (a)-->() | last]
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_COMPREHENSION
+              [
+              PATTERN
+                NAMED_PATTERN_PART
+                  NAME last
+                  =
+                  PATTERN_PART
+                    NODE_PATTERN
+                      (
+                      NAME a
+                      )
+                    REL_PATTERN - ->
+                    NODE_PATTERN ( )
+              |
+              VAR_EXPR last
+              ]
+====
+MATCH (first) WHERE (first)-->() RETURN first
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME first
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME first
+                )
+              REL_PATTERN - ->
+              NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR first
+====
+MATCH (offset) WHERE (offset) RETURN offset
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME offset
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PAREN_EXPR
+          (
+          VAR_EXPR offset
+          )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR offset
+====
+MATCH last = (a)-->(b) RETURN last
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        NAMED_PATTERN_PART
+          NAME last
+          =
+          PATTERN_PART
+            NODE_PATTERN
+              (
+              NAME a
+              )
+            REL_PATTERN - ->
+            NODE_PATTERN
+              (
+              NAME b
+              )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR last
+====
+RETURN [last IN [1, 2] WHERE last > 1 | last]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME last
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ]
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR last
+                >
+                LITERAL_EXPR 1
+              |
+              VAR_EXPR last
+              ]
+====
+RETURN any(first IN [1, 2] WHERE first > 1)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              ANY_KW
+              (
+              NAME first
+              IN_KW
+              LIST_LITERAL
+                [
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ]
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR first
+                >
+                LITERAL_EXPR 1
+              )
+====
+MATCH (n) RETURN n {.last, first: 1}
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . last
+              ,
+              MAP_PROJECTION_ITEM
+                first
+                :
+                LITERAL_EXPR 1
+              }
+====
+RETURN EXISTS { MATCH (n) RETURN n }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            EXISTS_SUBQUERY_EXPR
+              EXISTS_KW
+              {
+              STATEMENT
+                MATCH_CLAUSE
+                  MATCH_KW
+                  PATTERN
+                    PATTERN_PART
+                      NODE_PATTERN
+                        (
+                        NAME n
+                        )
+                RETURN_CLAUSE
+                  RETURN_KW
+                  RETURN_BODY
+                    RETURN_ITEMS
+                      RETURN_ITEM
+                        VAR_EXPR n
+              }
+====
+RETURN EXISTS ( MATCH (n) )
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            EXISTS_SUBQUERY_EXPR
+              EXISTS_KW
+              (
+              STATEMENT
+                MATCH_CLAUSE
+                  MATCH_KW
+                  PATTERN
+                    PATTERN_PART
+                      NODE_PATTERN
+                        (
+                        NAME n
+                        )
+              )
+====
+RETURN EXISTS ( (a)-->(b) )
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_PREDICATE
+              EXISTS_KW
+              (
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+                  REL_PATTERN - ->
+                  NODE_PATTERN
+                    (
+                    NAME b
+                    )
+              )
+====
+RETURN EXISTS(n.prop)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR EXISTS
+              (
+              ARG_LIST
+                PROP_ACCESS_EXPR
+                  VAR_EXPR n
+                  .
+                  prop
+              )
+====
+RETURN DATE '2022-10-10'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPED_TEMPORAL_LITERAL DATE_KW '2022-10-10'
+====
+RETURN DATETIME '2022-10-10T00:00:00'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPED_TEMPORAL_LITERAL DATETIME_KW '2022-10-10T00:00:00'
+====
+RETURN TIME '12:34:56'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPED_TEMPORAL_LITERAL TIME_KW '12:34:56'
+====
+RETURN TIMESTAMP '2022-10-10T00:00:00'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPED_TEMPORAL_LITERAL TIMESTAMP_KW '2022-10-10T00:00:00'
+====
+RETURN DURATION 'P1D'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPED_TEMPORAL_LITERAL DURATION_KW 'P1D'
+====
+RETURN { date: 1 }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_LITERAL
+              {
+              date
+              :
+              LITERAL_EXPR 1
+              }
+====
+RETURN n.age IS TYPED INTEGER
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_TYPED_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                age
+              IS_KW
+              TYPED_KW
+              TYPE_NAME INTEGER
+====
+RETURN n.t IS TYPED ZONED DATETIME
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_TYPED_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                t
+              IS_KW
+              TYPED_KW
+              TYPE_NAME ZONED_KW DATETIME_KW
+====
+RETURN n.age IS NOT TYPED INTEGER
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_TYPED_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                age
+              IS_KW
+              NOT_KW
+              TYPED_KW
+              TYPE_NAME INTEGER
+====
+RETURN n.age :: INTEGER
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TYPE_CAST_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                age
+              ::
+              TYPE_NAME INTEGER
+====
+RETURN n.flag IS TRUE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              TRUE_KW
+====
+RETURN n.flag IS FALSE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              FALSE_KW
+====
+RETURN n.flag IS UNKNOWN
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              UNKNOWN_KW
+====
+RETURN n.flag IS NOT TRUE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              NOT_KW
+              TRUE_KW
+====
+RETURN n.flag IS NOT FALSE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              NOT_KW
+              FALSE_KW
+====
+RETURN n.flag IS NOT UNKNOWN
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TRUTH_VALUE_PREDICATE
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                flag
+              IS_KW
+              NOT_KW
+              UNKNOWN_KW
+====
+MATCH (n) WHERE n.a IS TRUE AND n.b IS NOT FALSE RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        BINARY_EXPR
+          TRUTH_VALUE_PREDICATE
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              a
+            IS_KW
+            TRUE_KW
+          AND_KW
+          TRUTH_VALUE_PREDICATE
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              b
+            IS_KW
+            NOT_KW
+            FALSE_KW
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+RETURN ANY(x IN xs WHERE x > 1)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              ANY_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 1
+              )
+====
+RETURN NONE(x IN xs WHERE x = 0)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              NONE_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                =
+                LITERAL_EXPR 0
+              )
+====
+RETURN SINGLE(x IN xs WHERE x = 0)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_PREDICATE_EXPR
+              SINGLE_KW
+              (
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                =
+                LITERAL_EXPR 0
+              )
+====
+RETURN CASE WHEN n.x = 1 THEN 'a' ELSE 'b' END
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            CASE_EXPR
+              CASE_KW
+              CASE_WHEN_ARM
+                WHEN_KW
+                BINARY_EXPR
+                  PROP_ACCESS_EXPR
+                    VAR_EXPR n
+                    .
+                    x
+                  =
+                  LITERAL_EXPR 1
+                THEN_KW
+                LITERAL_EXPR 'a'
+              CASE_ELSE_ARM
+                ELSE_KW
+                LITERAL_EXPR 'b'
+              END_KW
+====
+RETURN CASE n.x WHEN 1 THEN 'one' WHEN 2 THEN 'two' END
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            CASE_EXPR
+              CASE_KW
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                x
+              CASE_WHEN_ARM
+                WHEN_KW
+                LITERAL_EXPR 1
+                THEN_KW
+                LITERAL_EXPR 'one'
+              CASE_WHEN_ARM
+                WHEN_KW
+                LITERAL_EXPR 2
+                THEN_KW
+                LITERAL_EXPR 'two'
+              END_KW
+====
+RETURN { a: 1, b: 2, c: 3 }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_LITERAL
+              {
+              a
+              :
+              LITERAL_EXPR 1
+              ,
+              b
+              :
+              LITERAL_EXPR 2
+              ,
+              c
+              :
+              LITERAL_EXPR 3
+              }
+====
+RETURN { a: 1, }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_LITERAL
+              {
+              a
+              :
+              LITERAL_EXPR 1
+              ,
+              }
+====
+RETURN [x IN xs WHERE x > 0 | x * 2]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 0
+              |
+              BINARY_EXPR
+                VAR_EXPR x
+                *
+                LITERAL_EXPR 2
+              ]
+====
+RETURN [x IN xs WHERE x > 0]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              WHERE_KW
+              BINARY_EXPR
+                VAR_EXPR x
+                >
+                LITERAL_EXPR 0
+              ]
+====
+RETURN [x IN xs | x * 2]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_COMPREHENSION
+              [
+              NAME x
+              IN_KW
+              VAR_EXPR xs
+              |
+              BINARY_EXPR
+                VAR_EXPR x
+                *
+                LITERAL_EXPR 2
+              ]
+====
+RETURN n { .name, .age }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . name
+              ,
+              MAP_PROJECTION_ITEM . age
+              }
+====
+RETURN n { key: 1 }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM
+                key
+                :
+                LITERAL_EXPR 1
+              }
+====
+RETURN n { .* }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . *
+              }
+====
+RETURN n { * }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM *
+              }
+====
+RETURN n { .name, }
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            MAP_PROJECTION
+              VAR_EXPR n
+              {
+              MAP_PROJECTION_ITEM . name
+              ,
+              }
+====
+RETURN n.a.b.c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              PROP_ACCESS_EXPR
+                PROP_ACCESS_EXPR
+                  VAR_EXPR n
+                  .
+                  a
+                .
+                b
+              .
+              c
+====
+RETURN n.`weird name`
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              `weird name`
+====
+RETURN count(DISTINCT n)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR count
+              (
+              DISTINCT_KW
+              ARG_LIST
+                VAR_EXPR n
+              )
+====
+RETURN foo(1, 2, 3)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR foo
+              (
+              ARG_LIST
+                LITERAL_EXPR 1
+                ,
+                LITERAL_EXPR 2
+                ,
+                LITERAL_EXPR 3
+              )
+====
+RETURN xs[1..3]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              LITERAL_EXPR 1
+              ..
+              LITERAL_EXPR 3
+              ]
+====
+RETURN xs[1..]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              LITERAL_EXPR 1
+              ..
+              ]
+====
+RETURN xs[..]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            SLICE_EXPR
+              VAR_EXPR xs
+              [
+              ..
+              ]
+====
+MATCH (n) WHERE (n)-[:R]->(m) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                NAME n
+                )
+              REL_PATTERN
+                -
+                REL_DETAIL
+                  [
+                  REL_TYPE_EXPR : R
+                  ]
+                ->
+              NODE_PATTERN
+                (
+                NAME m
+                )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n) WHERE () RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n) WHERE (:Foo) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        PATTERN_PREDICATE
+          PATTERN
+            PATTERN_PART
+              NODE_PATTERN
+                (
+                LABEL_EXPR : Foo
+                )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+RETURN n.s STARTS WITH 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                s
+              STARTS_KW
+              WITH_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN n.s ENDS WITH 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                s
+              ENDS_KW
+              WITH_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN n.s CONTAINS 'foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                s
+              CONTAINS_KW
+              LITERAL_EXPR 'foo'
+====
+RETURN n.s =~ '^foo'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            REGEX_MATCH_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                s
+              =~
+              LITERAL_EXPR '^foo'
+====
+RETURN n.a XOR n.b
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                a
+              XOR_KW
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                b
+====
+RETURN NOT n.a
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            UNARY_EXPR
+              NOT_KW
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                a
+====
+RETURN -n.a
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            UNARY_EXPR
+              -
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                a
+====
+RETURN +n.a
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            UNARY_EXPR
+              +
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                a
+====
+RETURN 2 ^ 3 ^ 4
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              BINARY_EXPR
+                LITERAL_EXPR 2
+                ^
+                LITERAL_EXPR 3
+              ^
+              LITERAL_EXPR 4
+====
+RETURN n.a % 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              PROP_ACCESS_EXPR
+                VAR_EXPR n
+                .
+                a
+              %
+              LITERAL_EXPR 2
+====
+RETURN $foo
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PARAM_EXPR $foo
+====
+RETURN ()
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PATTERN_PREDICATE
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN ( )
+====
+RETURN TRUE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR TRUE_KW
+====
+RETURN FALSE
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR FALSE_KW
+====
+CREATE GRAPH mygraph ANY
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mygraph
+      GRAPH_TYPE_REF ANY_KW
+====
+CREATE GRAPH mySocialNetwork ::socialNetworkGraphType
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mySocialNetwork
+      GRAPH_TYPE_REF
+        ::
+        CATALOG_REF socialNetworkGraphType
+====
+CREATE GRAPH mySocialNetwork TYPED socialNetworkGraphType
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mySocialNetwork
+      GRAPH_TYPE_REF
+        TYPED_KW
+        CATALOG_REF socialNetworkGraphType
+====
+CREATE GRAPH mySocialNetwork ::{(City :City {name STRING, state STRING, country STRING})}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mySocialNetwork
+      GRAPH_TYPE_REF
+        ::
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            City
+            TYPE_FILLER
+              LABEL_EXPR : City
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  name
+                  TYPE_NAME STRING
+                ,
+                PROPERTY_TYPE_DECL
+                  state
+                  TYPE_NAME STRING
+                ,
+                PROPERTY_TYPE_DECL
+                  country
+                  TYPE_NAME STRING
+                }
+            )
+          }
+====
+CREATE GRAPH mygraph {
+  (Person :Person {lastname STRING, firstname STRING,joined DATE})
+}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mygraph
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            Person
+            TYPE_FILLER
+              LABEL_EXPR : Person
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  lastname
+                  TYPE_NAME STRING
+                ,
+                PROPERTY_TYPE_DECL
+                  firstname
+                  TYPE_NAME STRING
+                ,
+                PROPERTY_TYPE_DECL
+                  joined
+                  TYPE_NAME DATE
+                }
+            )
+          }
+====
+CREATE GRAPH mygraph mygraphtype
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mygraph
+      GRAPH_TYPE_REF
+        CATALOG_REF mygraphtype
+====
+CREATE GRAPH /mygraph LIKE /mysrcgraph
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / mygraph
+      GRAPH_SOURCE
+        LIKE_KW
+        CATALOG_REF
+          PATH_IDENT / mysrcgraph
+====
+CREATE GRAPH mygraph ANY AS COPY OF mysrcgraph
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mygraph
+      GRAPH_TYPE_REF ANY_KW
+      GRAPH_SOURCE
+        AS_KW
+        COPY_KW
+        OF_KW
+        CATALOG_REF mysrcgraph
+====
+CREATE GRAPH mygraph {
+  (Person :Person {lastname STRING})
+} AS COPY OF mysrcgraph
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF mygraph
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            Person
+            TYPE_FILLER
+              LABEL_EXPR : Person
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  lastname
+                  TYPE_NAME STRING
+                }
+            )
+          }
+      GRAPH_SOURCE
+        AS_KW
+        COPY_KW
+        OF_KW
+        CATALOG_REF mysrcgraph
+====
+CREATE SCHEMA /myschema
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_SCHEMA_STMT
+      CREATE_KW
+      SCHEMA_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / myschema
+====
+CREATE SCHEMA /foo/myschema
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_SCHEMA_STMT
+      CREATE_KW
+      SCHEMA_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / foo / myschema
+====
+CREATE SCHEMA /foo
+NEXT CREATE SCHEMA /fee
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_SCHEMA_STMT
+      CREATE_KW
+      SCHEMA_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / foo
+    NEXT_TAIL
+      NEXT_KW
+      CATALOG_CREATE_SCHEMA_STMT
+        CREATE_KW
+        SCHEMA_KW
+        GRAPH_NAME
+          CATALOG_REF
+            PATH_IDENT / fee
+====
+CREATE GRAPH g { (:City) }
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            TYPE_FILLER
+              LABEL_EXPR : City
+            )
+          }
+====
+CREATE GRAPH g { (p :Person :Employee) }
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            p
+            TYPE_FILLER
+              LABEL_EXPR : Person : Employee
+            )
+          }
+====
+CREATE GRAPH g { () }
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT ( )
+          }
+====
+CREATE (a)-[:LIKE]->(b)
+----
+SOURCE_FILE
+  STATEMENT
+    CREATE_CLAUSE
+      CREATE_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : LIKE
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+====
+CREATE GRAPH `my graph` TYPED `my type`
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF `my graph`
+      GRAPH_TYPE_REF
+        TYPED_KW
+        CATALOG_REF `my type`
+====
+CREATE GRAPH g ::`graph type`
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        ::
+        CATALOG_REF `graph type`
+====
+CREATE GRAPH g ::{(Person {name STRING})}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        ::
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            Person
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  name
+                  TYPE_NAME STRING
+                }
+            )
+          }
+====
+CREATE GRAPH g {(A {x STRING}),(B {y INTEGER})}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            A
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  x
+                  TYPE_NAME STRING
+                }
+            )
+          ,
+          GRAPH_TYPE_ELEMENT
+            (
+            B
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  y
+                  TYPE_NAME INTEGER
+                }
+            )
+          }
+====
+CREATE GRAPH g {(A {x STRING}),}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            A
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  x
+                  TYPE_NAME STRING
+                }
+            )
+          ,
+          }
+====
+CREATE GRAPH g {(A {ts ZONED DATETIME})}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            A
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  ts
+                  TYPE_NAME ZONED_KW DATETIME_KW
+                }
+            )
+          }
+====
+CREATE GRAPH g {(A {xs LIST OF INT})}
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF
+        INLINE_GRAPH_TYPE
+          {
+          GRAPH_TYPE_ELEMENT
+            (
+            A
+            TYPE_FILLER
+              PROPERTY_TYPE_MAP
+                {
+                PROPERTY_TYPE_DECL
+                  xs
+                  LIST_TYPE
+                    LIST_KW
+                    OF_KW
+                    TYPE_NAME INT
+                }
+            )
+          }
+====
+CREATE GRAPH g ANY AS COPY OF /src
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF g
+      GRAPH_TYPE_REF ANY_KW
+      GRAPH_SOURCE
+        AS_KW
+        COPY_KW
+        OF_KW
+        CATALOG_REF
+          PATH_IDENT / src
+====
+CREATE GRAPH /foo/bar/baz ANY
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / foo / bar / baz
+      GRAPH_TYPE_REF ANY_KW
+====
+SESSION SET GRAPH CURRENT_GRAPH
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_GRAPH_VARIANT
+      GRAPH_KW
+      CATALOG_REF CURRENT_GRAPH_KW
+====
+SESSION SET GRAPH g
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_GRAPH_VARIANT
+      GRAPH_KW
+      CATALOG_REF g
+====
+SESSION SET PROPERTY GRAPH CURRENT_PROPERTY_GRAPH
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_GRAPH_VARIANT
+      PROPERTY_KW
+      GRAPH_KW
+      CATALOG_REF CURRENT_PROPERTY_GRAPH_KW
+====
+SESSION SET TIME ZONE "utc"
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_TIME_ZONE_VARIANT TIME_KW ZONE_KW "utc"
+====
+SESSION SET VALUE IF NOT EXISTS $foo = 42
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_VALUE_VARIANT
+      VALUE_KW
+      IF_KW
+      NOT_KW
+      EXISTS_KW
+      $foo
+      =
+      LITERAL_EXPR 42
+====
+SESSION SET VALUE $bar = 'hi'
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_VALUE_VARIANT
+      VALUE_KW
+      $bar
+      =
+      LITERAL_EXPR 'hi'
+====
+SESSION SET GRAPH `my graph`
+----
+SOURCE_FILE
+  SESSION_SET_STMT
+    SESSION_KW
+    SET_KW
+    SESSION_SET_GRAPH_VARIANT
+      GRAPH_KW
+      CATALOG_REF `my graph`
+====
+OPTIONAL MATCH (a:Person {name: 'Alice'}) RETURN a.name AS name
+----
+SOURCE_FILE
+  STATEMENT
+    OPTIONAL_MATCH_CLAUSE
+      OPTIONAL_KW
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            LABEL_EXPR : Person
+            PROPERTY_MAP
+              {
+              name
+              :
+              LITERAL_EXPR 'Alice'
+              }
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR a
+              .
+              name
+            AS_KW
+            name
+====
+MATCH (a)-[:KNOWS]->(b) WHERE a.age > 18 RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : KNOWS
+              ]
+            ->
+          NODE_PATTERN
+            (
+            NAME b
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        BINARY_EXPR
+          PROP_ACCESS_EXPR
+            VAR_EXPR a
+            .
+            age
+          >
+          LITERAL_EXPR 18
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+RETURN a.b[0].c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              INDEX_EXPR
+                PROP_ACCESS_EXPR
+                  VAR_EXPR a
+                  .
+                  b
+                [
+                LITERAL_EXPR 0
+                ]
+              .
+              c
+====
+RETURN f(x, y)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR f
+              (
+              ARG_LIST
+                VAR_EXPR x
+                ,
+                VAR_EXPR y
+              )
+====
+MATCH (n:Order) RETURN sum(n.amount)
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Order
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR sum
+              (
+              ARG_LIST
+                PROP_ACCESS_EXPR
+                  VAR_EXPR n
+                  .
+                  amount
+              )
+====
+MATCH (n:Person) RETURN count(n)
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : Person
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR count
+              (
+              ARG_LIST
+                VAR_EXPR n
+              )
+====
+RETURN "hello" + ' world'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              LITERAL_EXPR "hello"
+              +
+              LITERAL_EXPR ' world'
+====
+RETURN $param
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PARAM_EXPR $param
+====
+RETURN a IS NULL, b IS NOT NULL
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            IS_NULL_EXPR
+              VAR_EXPR a
+              IS_KW
+              NULL_KW
+          ,
+          RETURN_ITEM
+            IS_NULL_EXPR
+              VAR_EXPR b
+              IS_KW
+              NOT_KW
+              NULL_KW
+====
+RETURN a ENDS WITH 'x', b CONTAINS 'y', c =~ 'r.*'
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            STRING_OP_EXPR
+              VAR_EXPR a
+              ENDS_KW
+              WITH_KW
+              LITERAL_EXPR 'x'
+          ,
+          RETURN_ITEM
+            STRING_OP_EXPR
+              VAR_EXPR b
+              CONTAINS_KW
+              LITERAL_EXPR 'y'
+          ,
+          RETURN_ITEM
+            REGEX_MATCH_EXPR
+              VAR_EXPR c
+              =~
+              LITERAL_EXPR 'r.*'
+====
+RETURN -1 + -2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              UNARY_EXPR
+                -
+                LITERAL_EXPR 1
+              +
+              UNARY_EXPR
+                -
+                LITERAL_EXPR 2
+====
+RETURN a < b AND b < c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              BINARY_EXPR
+                VAR_EXPR a
+                <
+                VAR_EXPR b
+              AND_KW
+              BINARY_EXPR
+                VAR_EXPR b
+                <
+                VAR_EXPR c
+====
+RETURN (a + b) * c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              PAREN_EXPR
+                (
+                BINARY_EXPR
+                  VAR_EXPR a
+                  +
+                  VAR_EXPR b
+                )
+              *
+              VAR_EXPR c
+====
+MATCH (a), (b) RETURN a, b
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      ,
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME b
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR b
+====
+MATCH (a:Person:Employee) RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            LABEL_EXPR : Person : Employee
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (n) RETURN DISTINCT n.name ORDER BY n.age DESC SKIP 1 LIMIT 5
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      DISTINCT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              name
+        ORDER_BY
+          ORDER_KW
+          BY_KW
+          ORDER_ITEM
+            PROP_ACCESS_EXPR
+              VAR_EXPR n
+              .
+              age
+            DESC_KW
+        SKIP_SUBCLAUSE
+          SKIP_KW
+          LITERAL_EXPR 1
+        LIMIT_SUBCLAUSE
+          LIMIT_KW
+          LITERAL_EXPR 5
+====
+MATCH (n) RETURN n;
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+  ;
+====
+MATCH (n) RETURN n; MATCH (m) RETURN m
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+  ;
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME m
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR m
+====
+RETURN 1 UNION RETURN 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+    UNION_TAIL
+      UNION_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 2
+====
+RETURN 1 UNION ALL RETURN 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+    UNION_TAIL
+      UNION_KW
+      ALL_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 2
+====
+RETURN 1 UNION RETURN 2 UNION ALL RETURN 3
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+    UNION_TAIL
+      UNION_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 2
+    UNION_TAIL
+      UNION_KW
+      ALL_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 3
+====
+RETURN 1 UNION RETURN 2; RETURN 3 UNION RETURN 4
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+    UNION_TAIL
+      UNION_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 2
+  ;
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 3
+    UNION_TAIL
+      UNION_KW
+      RETURN_CLAUSE
+        RETURN_KW
+        RETURN_BODY
+          RETURN_ITEMS
+            RETURN_ITEM
+              LITERAL_EXPR 4
+====
+RETURN a + b * c
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              VAR_EXPR a
+              +
+              BINARY_EXPR
+                VAR_EXPR b
+                *
+                VAR_EXPR c
+====
+RETURN NOT a AND b
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              UNARY_EXPR
+                NOT_KW
+                VAR_EXPR a
+              AND_KW
+              VAR_EXPR b
+====
+MATCH (n:A&B) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR
+              :
+              LABEL_CONJUNCTION_EXPR
+                NAME A
+                &
+                NAME B
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:A|B) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR
+              :
+              LABEL_DISJUNCTION_EXPR
+                NAME A
+                |
+                NAME B
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:!A) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR
+              :
+              LABEL_NEGATION_EXPR
+                !
+                NAME A
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:%) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR
+              :
+              LABEL_WILDCARD_EXPR %
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:(A|B)&C) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR
+              :
+              LABEL_CONJUNCTION_EXPR
+                LABEL_PAREN_EXPR
+                  (
+                  LABEL_DISJUNCTION_EXPR
+                    NAME A
+                    |
+                    NAME B
+                  )
+                &
+                NAME C
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:A) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : A
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH (n:A:B) RETURN n
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            LABEL_EXPR : A : B
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR n
+====
+MATCH ()-[:KNOWS]->() RETURN 1
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN ( )
+          REL_PATTERN
+            -
+            REL_DETAIL
+              [
+              REL_TYPE_EXPR : KNOWS
+              ]
+            ->
+          NODE_PATTERN ( )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LITERAL_EXPR 1
+====
+CALL db.labels() YIELD label RETURN label
+----
+SOURCE_FILE
+  STATEMENT
+    CALL_CLAUSE
+      CALL_KW
+      PROCEDURE_NAME db . labels
+      (
+      )
+      YIELD_SUBCLAUSE
+        YIELD_KW
+        YIELD_ITEM label
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR label
+====
+CALL db.labels() YIELD label AS l RETURN l
+----
+SOURCE_FILE
+  STATEMENT
+    CALL_CLAUSE
+      CALL_KW
+      PROCEDURE_NAME db . labels
+      (
+      )
+      YIELD_SUBCLAUSE
+        YIELD_KW
+        YIELD_ITEM label AS_KW l
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR l
+====
+CALL db.ping
+----
+SOURCE_FILE
+  STATEMENT
+    CALL_CLAUSE
+      CALL_KW
+      PROCEDURE_NAME db . ping
+====
+CALL db.foo(1, 2, 'x') YIELD a, b AS bb RETURN a, bb
+----
+SOURCE_FILE
+  STATEMENT
+    CALL_CLAUSE
+      CALL_KW
+      PROCEDURE_NAME db . foo
+      (
+      LITERAL_EXPR 1
+      ,
+      LITERAL_EXPR 2
+      ,
+      LITERAL_EXPR 'x'
+      )
+      YIELD_SUBCLAUSE
+        YIELD_KW
+        YIELD_ITEM a
+        ,
+        YIELD_ITEM b AS_KW bb
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+          ,
+          RETURN_ITEM
+            VAR_EXPR bb
+====
+CALL ns.module.proc()
+----
+SOURCE_FILE
+  STATEMENT
+    CALL_CLAUSE
+      CALL_KW
+      PROCEDURE_NAME ns . module . proc
+      (
+      )
+====
+MATCH (n) SET n = {a: 1}
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    SET_CLAUSE
+      SET_KW
+      SET_ITEM
+        VAR_EXPR n
+        =
+        MAP_LITERAL
+          {
+          a
+          :
+          LITERAL_EXPR 1
+          }
+====
+MATCH (n) SET n += {a: 1}
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME n
+            )
+    SET_CLAUSE
+      SET_KW
+      SET_ITEM
+        VAR_EXPR n
+        +
+        =
+        MAP_LITERAL
+          {
+          a
+          :
+          LITERAL_EXPR 1
+          }
+====
+MATCH (a) WHERE EXISTS { MATCH (a) RETURN a } RETURN a
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        EXISTS_SUBQUERY_EXPR
+          EXISTS_KW
+          {
+          STATEMENT
+            MATCH_CLAUSE
+              MATCH_KW
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME a
+                    )
+            RETURN_CLAUSE
+              RETURN_KW
+              RETURN_BODY
+                RETURN_ITEMS
+                  RETURN_ITEM
+                    VAR_EXPR a
+          }
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+MATCH (p) WHERE EXISTS ( MATCH (p)-[:R]->(:X) ) RETURN p
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME p
+            )
+      WHERE_CLAUSE
+        WHERE_KW
+        EXISTS_SUBQUERY_EXPR
+          EXISTS_KW
+          (
+          STATEMENT
+            MATCH_CLAUSE
+              MATCH_KW
+              PATTERN
+                PATTERN_PART
+                  NODE_PATTERN
+                    (
+                    NAME p
+                    )
+                  REL_PATTERN
+                    -
+                    REL_DETAIL
+                      [
+                      REL_TYPE_EXPR : R
+                      ]
+                    ->
+                  NODE_PATTERN
+                    (
+                    LABEL_EXPR : X
+                    )
+          )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR p
+====
+RETURN (1 + 2)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            PAREN_EXPR
+              (
+              BINARY_EXPR
+                LITERAL_EXPR 1
+                +
+                LITERAL_EXPR 2
+              )
+====
+MATCH (a)-->{1,2}(b)--{2}(c)-->+(d) RETURN a -- done
+----
+SOURCE_FILE
+  STATEMENT
+    MATCH_CLAUSE
+      MATCH_KW
+      PATTERN
+        PATTERN_PART
+          NODE_PATTERN
+            (
+            NAME a
+            )
+          REL_PATTERN
+            -
+            ->
+            REL_LENGTH { 1 , 2 }
+          NODE_PATTERN
+            (
+            NAME b
+            )
+          REL_PATTERN
+            -
+            -
+            REL_LENGTH { 2 }
+          NODE_PATTERN
+            (
+            NAME c
+            )
+          REL_PATTERN
+            -
+            ->
+            REL_LENGTH +
+          NODE_PATTERN
+            (
+            NAME d
+            )
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            VAR_EXPR a
+====
+RETURN f(1) -- a comment
+, 2
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR f
+              (
+              ARG_LIST
+                LITERAL_EXPR 1
+              )
+          ,
+          RETURN_ITEM
+            LITERAL_EXPR 2
+====
+RETURN a<-1
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              VAR_EXPR a
+              <
+              UNARY_EXPR
+                -
+                LITERAL_EXPR 1
+====
+RETURN [x IN xs, 1]
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            LIST_LITERAL
+              [
+              IN_EXPR
+                VAR_EXPR x
+                IN_KW
+                VAR_EXPR xs
+              ,
+              LITERAL_EXPR 1
+              ]

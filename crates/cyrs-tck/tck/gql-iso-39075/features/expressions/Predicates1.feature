@@ -12,7 +12,6 @@
 Feature: Predicates1 - comparison, null, and exists predicates
 
   # ISO/IEC 39075:2024 §19.3 — equality comparison via compOp.
-  @covers:compOp,valueExpression,whereClause,searchCondition,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [1] Equality comparison in WHERE
     Given an empty graph
     When executing query:
@@ -24,7 +23,6 @@ Feature: Predicates1 - comparison, null, and exists predicates
     Then no side effects
 
   # ISO/IEC 39075:2024 §19.3 — inequality, less-than, greater-than chain.
-  @covers:compOp,valueExpression,whereClause,searchCondition,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [2] Inequality and ordering comparisons
     Given an empty graph
     When executing query:
@@ -36,7 +34,6 @@ Feature: Predicates1 - comparison, null, and exists predicates
     Then no side effects
 
   # ISO/IEC 39075:2024 §19.5 — IS NULL.
-  @covers:nullPredicate,nullPredicatePart2,predicate,valueExpression,whereClause,searchCondition,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [3] IS NULL predicate
     Given an empty graph
     When executing query:
@@ -48,7 +45,6 @@ Feature: Predicates1 - comparison, null, and exists predicates
     Then no side effects
 
   # ISO/IEC 39075:2024 §19.5 — IS NOT NULL.
-  @covers:nullPredicate,nullPredicatePart2,predicate,valueExpression,whereClause,searchCondition,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [4] IS NOT NULL predicate
     Given an empty graph
     When executing query:
@@ -60,7 +56,6 @@ Feature: Predicates1 - comparison, null, and exists predicates
     Then no side effects
 
   # ISO/IEC 39075:2024 §19.4 — EXISTS subquery predicate.
-  @covers:existsPredicate,predicate,valueExpression,whereClause,searchCondition,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [5] EXISTS pattern subquery
     Given an empty graph
     When executing query:

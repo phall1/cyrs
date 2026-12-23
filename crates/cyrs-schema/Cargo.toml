@@ -13,7 +13,6 @@ description  = "Schema types and SchemaProvider trait for Cypher / GQL (spec 000
 
 [dependencies]
 smol_str  = { workspace = true }
-indexmap  = { workspace = true }
 serde     = { workspace = true, optional = true }
 toml      = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
@@ -23,13 +22,14 @@ name = "cyrs_schema"
 
 [features]
 default = ["file"]
-serde   = ["dep:serde", "indexmap/serde", "smol_str/serde"]
+serde   = ["dep:serde", "smol_str/serde"]
 # Spec 0002: TOML schema-file loader / round-trip surface.
 # Pulls in `toml`, `thiserror`, and `serde` (for derive).
-file    = ["serde", "dep:toml", "dep:thiserror", "smol_str/serde"]
+file    = ["serde", "dep:toml", "dep:thiserror"]
 
 [dev-dependencies]
-sha2 = "0.10"
+cyrs-testkit = { workspace = true }
+serde_json = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

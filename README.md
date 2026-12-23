@@ -6,53 +6,55 @@
 [![MSRV](https://img.shields.io/badge/MSRV-1.94-blue)](./rust-toolchain.toml)
 [![License: Apache-2.0 OR MIT](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg)](#license)
 
-A compiler front-end for Cypher and GQL, written in Rust. Lex, parse,
-type-check, lint, format, and lower queries to a logical plan IR.
-cyrs does not execute queries — that is the database's job.
+The front end of a compiler for GQL and Cypher, in Rust: it parses, checks,
+formats and plans queries. It does not run them; that is for the database that
+embeds it.
 
 ![demo](./demo/demo.gif)
-
-## Install
-
-```sh
-cargo install cyrs-cli
-```
 
 ## Use
 
 ```sh
-cypher parse demo/samples/good.cyp
-cypher check demo/samples/unknown_var.cyp
-cypher fmt   demo/samples/needs_fmt.cyp
+cargo install cyrs-cli
+
+cypher check   demo/samples/unknown_var.cyp
+cypher fmt     demo/samples/needs_fmt.cyp
+cypher explain demo/samples/good.cyp
 ```
 
-As a library: [`cyrs-lang`](https://crates.io/crates/cyrs-lang).
-As a language server: `cyrs-lsp` — see [`demo/`](./demo).
+In Rust, with [`cyrs-lang`](./crates/cyrs-lang):
+
+```rust
+let found = cyrs::analyze("MATCH (n:Person) RETURN n.name", &Default::default());
+assert!(found.diagnostics.is_empty());
+println!("{}", found.plan.unwrap());
+```
+
+There are also a language server ([demo](./demo)), a protocol for agents
+([`cyrs-agent`](./crates/cyrs-agent)), a C interface
+([`cyrs-ffi`](./crates/cyrs-ffi)), WebAssembly
+([`cyrs-wasm`](./crates/cyrs-wasm)) and a tree-sitter grammar
+([`tree-sitter-cypher`](./tree-sitter-cypher)).
 
 ## Coverage
 
-openCypher v9 TCK: 3 632 / 3 897 scenarios accepted (93.2 %).
-GQL ISO/IEC 39075:2024 bootstrap: 140 / 140 scenarios accepted
-(100 %); 153 of 574 grammar productions reached (26.7 %).
-All numbers measure parser acceptance, not runtime conformance.
-Breakdown: [`docs/coverage.md`](./docs/coverage.md).
+- **GQL** (ISO/IEC 39075:2024): all 574 productions of the grammar. Each gets a
+  plan or an error that says why not.
+- **openCypher 9**: the whole TCK. Valid queries are accepted, invalid ones
+  rejected, and plans give the expected results when they are run.
 
-## Docs
+[How this is measured](./docs/coverage.md), and what it does not say.
 
-- [`docs/overview.md`](./docs/overview.md) — what each layer is, in plain words.
-- [`docs/concepts/`](./docs/concepts) — per-layer concept guides.
-- [`docs/integration-depth.md`](./docs/integration-depth.md) — decision table for which layer to consume.
-- [`docs/specs/`](./docs/specs) — normative architecture commitments.
-- [`AGENTS.md`](./AGENTS.md) — context for AI agents working on this repo.
+## Documentation
 
-## Status
+Start with the [overview](./docs/overview.md), or
+[choose a layer](./docs/integration-depth.md) to build on. Everything else is
+listed in [`docs/`](./docs).
 
-0.1.0 on crates.io. Pre-1.0; the API is depend-able, with minor breakage
-possible on the path to 1.0. Surface-by-surface stability contract:
-[`docs/stability.md`](./docs/stability.md).
+Before 1.0, minor versions may break the API:
+[what is stable](./docs/stability.md).
 
 ## License
 
-Dual-licensed under [Apache-2.0](./LICENSE-APACHE) OR [MIT](./LICENSE-MIT).
-Contributions are dual-licensed under the same terms unless stated
-otherwise.
+[Apache-2.0](./LICENSE-APACHE) or [MIT](./LICENSE-MIT), as you prefer.
+Contributions are under the same terms unless you say otherwise.

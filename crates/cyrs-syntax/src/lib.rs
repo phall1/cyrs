@@ -1,68 +1,37 @@
-//! `cyrs-syntax` — lexer, recovering parser, lossless CST.
+//! Lexer and parser for GQL and Cypher (spec 0001 §4).
 //!
-//! Reference: spec 0001 §4. The [`SyntaxKind`] enum in [`kind`] is the
-//! canonical grammar reference; treat it as authoritative. The CST is a
-//! [`rowan`] green/red tree parameterised by [`Lang`]; it preserves every
-//! byte of the input (including trivia and malformed fragments).
+//! [`parse`] gives a lossless [`rowan`] tree for any input: printing it gives
+//! back the text, and what is wrong is in [`Parse::errors`]. [`SyntaxKind`]
+//! names what a tree can contain.
 //!
-//! The parser is event-based (spec 0001 §4.2): it emits an event stream
-//! that a builder later uses to construct the rowan tree. This lets the
-//! parser rewrite events for associativity and error grouping before tree
-//! construction commits.
-//!
-//! Everything in this crate is domain-free (spec §2). There are no
-//! references to any consumer-specific concept.
-//!
-//! ## Typed diagnostic codes for embedders (cy-emb3)
-//!
-//! [`SyntaxError::code`] is a `u16` that mirrors the discriminant of
-//! the `DiagCode` enum in `cyrs-diag`. The numeric form keeps this
-//! crate at the bottom of the crate graph (no edge from `cyrs-syntax`
-//! to `cyrs-diag`), but matching on raw `u16` values is brittle —
-//! any future renumbering would silently break embedders.
-//!
-//! Embedders that already depend on `cyrs-diag` (typically via
-//! `cyrs-db` for diagnostic rendering, see
-//! `docs/integration-depth.md`) should lift the numeric code to the
-//! typed enum at the boundary:
-//!
-//! ```ignore
-//! use cyrs_diag::DiagCode;
-//! use cyrs_syntax::parse;
-//!
-//! let parse = parse("MATCH");
-//! for err in parse.errors() {
-//!     match DiagCode::from(err) {
-//!         DiagCode::E0001 => { /* generic syntax */ }
-//!         DiagCode::E0007 => { /* expected statement */ }
-//!         _ => { /* other */ }
-//!     }
-//! }
+//! ```
+//! let parsed = cyrs_syntax::parse("MATCH (n RETURN n");
+//! assert_eq!(parsed.syntax().text(), "MATCH (n RETURN n");
+//! assert_eq!(parsed.errors()[0].code, 11);
 //! ```
 //!
-//! See `cyrs_diag::DiagCode::try_from_u16` for a fallible variant
-//! that distinguishes "unknown numeric" from "registered E0001".
-
-// Embedders: see ../../docs/integration-depth.md before depending on this surface.
+//! [`SyntaxError::code`] is the number of a `cyrs_diag::DiagCode`, which
+//! implements `From<&SyntaxError>`. This crate is below `cyrs-diag` and cannot
+//! name it.
 
 #![forbid(unsafe_code)]
-#![doc(html_root_url = "https://docs.rs/cyrs-syntax/0.0.1")]
 
-pub(crate) mod builder;
-pub mod edit;
-pub(crate) mod grammar;
-pub mod kind;
-pub mod lexer;
-pub mod line_index;
-pub mod parser;
-pub mod range_ext;
+mod builder;
+mod edit;
+mod grammar;
+mod kind;
+mod lexer;
+mod line_index;
+mod parser;
+mod range_ext;
 
 pub use edit::TextEdit;
-pub use kind::{KeywordClass, SyntaxKind, keyword};
+pub use kind::{KEYWORDS, KeywordClass, SyntaxKind, is_gql_reserved, keyword};
 pub use lexer::{LexToken, Lexed, lex};
 pub use line_index::{LineCol, LineIndex, WideLineCol};
 pub use parser::{Parse, SyntaxError, parse};
 pub use range_ext::TextRangeExt;
+pub use rowan::{NodeOrToken, WalkEvent};
 
 use rowan::Language;
 
@@ -73,10 +42,12 @@ pub enum Lang {}
 impl Language for Lang {
     type Kind = SyntaxKind;
 
+    #[inline]
     fn kind_from_raw(raw: rowan::SyntaxKind) -> SyntaxKind {
         SyntaxKind::from_u16(raw.0).expect("SyntaxKind round-trip: invalid raw kind")
     }
 
+    #[inline]
     fn kind_to_raw(kind: SyntaxKind) -> rowan::SyntaxKind {
         rowan::SyntaxKind(kind as u16)
     }

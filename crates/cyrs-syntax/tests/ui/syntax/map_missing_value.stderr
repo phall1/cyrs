@@ -1,3 +1,0 @@
-error[E0051]: expected expression for map value
- --> map_missing_value.cypher:10
-

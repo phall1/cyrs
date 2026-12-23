@@ -1,3 +1,0 @@
-error[E0055]: expected pattern after CREATE
- --> create_missing_pattern.cypher:7
-

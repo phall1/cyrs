@@ -1,3 +1,0 @@
-error[E0050]: expected ':' in map entry
- --> map_missing_colon.cypher:10
-

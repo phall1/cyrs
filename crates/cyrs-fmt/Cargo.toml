@@ -16,14 +16,9 @@ name = "cyrs_fmt"
 
 [dependencies]
 cyrs-syntax = { workspace = true }
-rowan         = { workspace = true }
-smol_str      = { workspace = true }
 
 [dev-dependencies]
-proptest          = { workspace = true }
-insta             = { workspace = true }
 cyrs-testkit    = { workspace = true }
-pretty_assertions = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

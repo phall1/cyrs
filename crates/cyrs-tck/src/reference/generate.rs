@@ -55,7 +55,53 @@ pub fn covering_corpus(reference: &Reference) -> Vec<Sentence> {
         .collect()
 }
 
+/// Derives sentences by choosing productions at random.
+#[derive(Debug)]
+pub struct Derivations<'g> {
+    planner: Planner<'g>,
+}
+
+impl<'g> Derivations<'g> {
+    /// Sentences of a grammar.
+    #[must_use]
+    pub fn new(reference: &'g Reference) -> Self {
+        Self {
+            planner: Planner::new(&reference.bnf),
+        }
+    }
+
+    /// The sentence that a series of choices leads to. After the last choice
+    /// it ends in the shortest way.
+    #[must_use]
+    pub fn derive(&self, choices: &[u8]) -> String {
+        let bnf = self.planner.bnf;
+        let mut choices = choices.iter();
+        let mut tokens = Vec::new();
+        let mut stack = vec![Sym::N(bnf.start)];
+        while let Some(symbol) = stack.pop() {
+            let nonterminal = match symbol {
+                Sym::T(token) => {
+                    tokens.push(token);
+                    continue;
+                }
+                Sym::N(n) => n as usize,
+            };
+            let ways = &bnf.by_lhs[nonterminal];
+            let chosen = match ways.len() {
+                1 => ways[0],
+                n => match choices.next() {
+                    Some(choice) => ways[usize::from(*choice) % n],
+                    None => self.planner.best[nonterminal],
+                },
+            };
+            stack.extend(bnf.productions[chosen as usize].rhs.iter().rev());
+        }
+        render(bnf, &tokens)
+    }
+}
+
 /// Shortest derivations and shortest embeddings.
+#[derive(Debug)]
 struct Planner<'g> {
     bnf: &'g Bnf,
     /// Cheapest production per nonterminal.

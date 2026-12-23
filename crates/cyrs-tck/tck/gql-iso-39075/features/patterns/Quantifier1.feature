@@ -14,7 +14,6 @@
 Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
 
   # ISO/IEC 39075:2024 §16.11 — `+` quantifier on a right edge.
-  @covers:graphPatternQuantifier,pathFactor,pathPrimary,edgePattern,fullEdgePattern,fullEdgePointingRight,nodePattern,pathTerm,pathPatternExpression,pathPattern,pathPatternList,graphPattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [1] Plus quantifier on right edge
     Given an empty graph
     When executing query:
@@ -25,7 +24,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — fixed-length `{n}` quantifier.
-  @covers:graphPatternQuantifier,fixedQuantifier,pathFactor,pathPrimary,edgePattern,fullEdgePointingRight,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [2] Fixed quantifier with k=3
     Given an empty graph
     When executing query:
@@ -36,7 +34,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — general `{lower,upper}` quantifier.
-  @covers:graphPatternQuantifier,generalQuantifier,lowerBound,upperBound,pathFactor,pathPrimary,edgePattern,fullEdgePointingRight,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [3] General quantifier with explicit bounds
     Given an empty graph
     When executing query:
@@ -47,7 +44,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — general quantifier, lower-bound only.
-  @covers:graphPatternQuantifier,generalQuantifier,lowerBound,pathFactor,pathPrimary,edgePattern,fullEdgePointingRight,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [4] General quantifier with lower bound only
     Given an empty graph
     When executing query:
@@ -58,7 +54,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — general quantifier, upper-bound only.
-  @covers:graphPatternQuantifier,generalQuantifier,upperBound,pathFactor,pathPrimary,edgePattern,fullEdgePointingRight,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [5] General quantifier with upper bound only
     Given an empty graph
     When executing query:
@@ -69,7 +64,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — quantifier on a left-pointing edge.
-  @covers:graphPatternQuantifier,generalQuantifier,lowerBound,upperBound,pathFactor,pathPrimary,edgePattern,fullEdgePointingLeft,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [6] General quantifier on left-pointing edge
     Given an empty graph
     When executing query:
@@ -80,7 +74,6 @@ Feature: Quantifier1 - graphPatternQuantifier shapes (ISO §16.11)
     Then no side effects
 
   # ISO/IEC 39075:2024 §16.11 — quantifier on an undirected edge.
-  @covers:graphPatternQuantifier,generalQuantifier,lowerBound,upperBound,pathFactor,pathPrimary,edgePattern,fullEdgeUndirected,nodePattern,simpleMatchStatement,matchStatement,returnStatement
   Scenario: [7] General quantifier on undirected edge
     Given an empty graph
     When executing query:

@@ -13,8 +13,8 @@
 #
 # Docs: https://google.github.io/oss-fuzz/getting-started/new-project-guide/rust-lang/
 #
-# NOTE: this script is NOT used by cyrs's own CI. Our PR gate and nightly
-# runs invoke cargo-fuzz directly (see .github/workflows/{ci,fuzz-nightly}.yml).
+# NOTE: this script is NOT used by cyrs's own CI, which calls
+# .github/scripts/fuzz.sh.
 # The file exists so the operator can drop it into google/oss-fuzz under
 # projects/cyrs/build.sh without further editing.
 
@@ -23,21 +23,6 @@ set -euo pipefail
 # OSS-Fuzz sets these; fail fast locally if someone runs this script by hand.
 : "${OUT:?OUT env var not set (OSS-Fuzz builder sets this)}"
 : "${SRC:?SRC env var not set (OSS-Fuzz builder sets this)}"
-
-# List of fuzz targets — keep in sync with fuzz/Cargo.toml [[bin]] entries.
-# Each target name corresponds to:
-#   fuzz/fuzz_targets/<target>.rs
-#   fuzz/corpus/<target>/
-#   fuzz/dicts/<target>.dict   (except fuzz_structured_parse, see below)
-readonly TARGETS=(
-    fuzz_lexer
-    fuzz_parser
-    fuzz_formatter
-    fuzz_sema
-    fuzz_plan
-    fuzz_structured_parse
-    fmt_parse_roundtrip
-)
 
 cd "$SRC/cyrs/fuzz"
 
@@ -50,7 +35,7 @@ fi
 
 # cargo-fuzz honours $RUSTFLAGS from OSS-Fuzz which injects the sanitizer
 # and coverage flags. We only need to kick off the build.
-for target in "${TARGETS[@]}"; do
+for target in $(cargo fuzz list); do
     echo "==> building $target"
     cargo fuzz build "$target"
 
@@ -64,8 +49,8 @@ for target in "${TARGETS[@]}"; do
     fi
     cp "$bin" "$OUT/$target"
 
-    # Per-target dictionary (skip the RNG-seeded structured target).
-    if [[ $target != "fuzz_structured_parse" ]]; then
+    # `sentences` reads choices, not text, so it has no dictionary.
+    if [[ -f dicts/$target.dict ]]; then
         cp "dicts/$target.dict" "$OUT/$target.dict"
     fi
 
