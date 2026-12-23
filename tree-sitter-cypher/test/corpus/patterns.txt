@@ -1,84 +1,178 @@
-==================
-Variable-length path
-==================
+====================
+Edges
+====================
 
-MATCH (a)-[:KNOWS*1..3]->(b) RETURN a, b
-
----
-
-(source_file
-  (match_clause
-    (kw_match)
-    (pattern
-      (pattern_part
-        (node_pattern
-          (identifier))
-        (rel_pattern
-          (rel_detail
-            (identifier)
-            (rel_length
-              (int_literal)
-              (int_literal))))
-        (node_pattern
-          (identifier)))))
-  (return_clause
-    (kw_return)
-    (return_item
-      (variable_expr
-        (identifier)))
-    (return_item
-      (variable_expr
-        (identifier)))))
-
-==================
-Named path
-==================
-
-MATCH p = (a)-[:KNOWS]->(b) RETURN p
+MATCH (a)-->(b)<-[r:R|S {w: 1}]-(c)~[]~(d)-(e)--(f) RETURN 1
 
 ---
 
 (source_file
-  (match_clause
-    (kw_match)
-    (pattern
-      (pattern_part
-        (named_pattern_part
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier))
+          (edge_pattern
+            name: (identifier)
+            (label_name)
+            (label_name)
+            (map
+              (property_name)
+              (integer)))
+          (node_pattern
+            name: (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier)))))
+    (return_clause
+      (projection_item
+        (integer)))))
+
+====================
+Two dashes
+====================
+
+MATCH (a)--(b) -- a comment
+RETURN 1 -- another
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier)))))
+    (comment)
+    (return_clause
+      (projection_item
+        (integer))))
+  (comment))
+
+====================
+Path name, prefix and quantifiers
+====================
+
+MATCH DIFFERENT EDGES p = ANY SHORTEST TRAIL ((a)-[e]->(b) WHERE a.x < b.x){1,3} RETURN p
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (match_mode)
+        (pattern
           name: (identifier)
-          (node_pattern
-            (identifier))
-          (rel_pattern
-            (rel_detail
-              (identifier)))
-          (node_pattern
-            (identifier))))))
-  (return_clause
-    (kw_return)
-    (return_item
-      (variable_expr
+          (path_prefix)
+          (parenthesized_path
+            (pattern
+              (node_pattern
+                name: (identifier))
+              (edge_pattern
+                name: (identifier))
+              (node_pattern
+                name: (identifier)))
+            (where_clause
+              (binary_expression
+                (property_expression
+                  (identifier)
+                  property: (property_name))
+                (property_expression
+                  (identifier)
+                  property: (property_name)))))
+          (quantifier))))
+    (return_clause
+      (projection_item
         (identifier)))))
 
-==================
-Node with property map
-==================
+====================
+Variable length and shortestPath
+====================
 
-MATCH (n {name: 'Alice'}) RETURN n
+MATCH shortestPath((a)-[:R*1..3]->(b)) RETURN 1
 
 ---
 
 (source_file
-  (match_clause
-    (kw_match)
-    (pattern
-      (pattern_part
-        (node_pattern
-          (identifier)
-          (property_map
-            (identifier)
-            (literal_expr
-              (string_literal)))))))
-  (return_clause
-    (kw_return)
-    (return_item
-      (variable_expr
-        (identifier)))))
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (shortest_path
+            (node_pattern
+              name: (identifier))
+            (edge_pattern
+              (label_name)
+              (hop_range
+                (integer)
+                (integer)))
+            (node_pattern
+              name: (identifier))))))
+    (return_clause
+      (projection_item
+        (integer)))))
+
+====================
+Label expressions
+====================
+
+MATCH (n:(A|B)&!C), (m IS %) RETURN 1
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier)
+            (label_name)
+            (label_name)
+            (label_name)))
+        (pattern
+          (node_pattern
+            name: (identifier)))))
+    (return_clause
+      (projection_item
+        (integer)))))
+
+====================
+Simplified path
+====================
+
+MATCH (a)-/R|S+/->(b) RETURN 1
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier))
+          (simplified_path
+            (label_name)
+            (label_name)
+            (quantifier))
+          (node_pattern
+            name: (identifier)))))
+    (return_clause
+      (projection_item
+        (integer)))))

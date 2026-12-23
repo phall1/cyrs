@@ -1,114 +1,277 @@
-==================
-String literal
-==================
+====================
+Precedence
+====================
 
-RETURN 'hello'
-
----
-
-(source_file
-  (return_clause
-    (kw_return)
-    (return_item
-      (literal_expr
-        (string_literal)))))
-
-==================
-Boolean literal
-==================
-
-RETURN true, false
+RETURN NOT a OR b AND 1 + 2 * -3 ^ 2 = c.d[0]
 
 ---
 
 (source_file
-  (return_clause
-    (kw_return)
-    (return_item
-      (literal_expr
-        (bool_literal
-          (kw_true))))
-    (return_item
-      (literal_expr
-        (bool_literal
-          (kw_false))))))
+  (statement
+    (return_clause
+      (projection_item
+        (binary_expression
+          (unary_expression
+            (identifier))
+          (binary_expression
+            (identifier)
+            (binary_expression
+              (binary_expression
+                (integer)
+                (binary_expression
+                  (integer)
+                  (binary_expression
+                    (unary_expression
+                      (integer))
+                    (integer))))
+              (index_expression
+                (property_expression
+                  (identifier)
+                  property: (property_name))
+                (integer)))))))))
 
-==================
-Null literal
-==================
+====================
+Literals
+====================
 
-RETURN null
-
----
-
-(source_file
-  (return_clause
-    (kw_return)
-    (return_item
-      (literal_expr
-        (null_literal
-          (kw_null))))))
-
-==================
-List literal
-==================
-
-RETURN [1, 2, 3]
+RETURN 0x1F, 1.5e3, .5, 'it''s', "b", X'0A', true, NULL, DATE '2024-01-01', $p, `a b`
 
 ---
 
 (source_file
-  (return_clause
-    (kw_return)
-    (return_item
-      (list_literal
-        (literal_expr
-          (int_literal))
-        (literal_expr
-          (int_literal))
-        (literal_expr
-          (int_literal))))))
+  (statement
+    (return_clause
+      (projection_item
+        (integer))
+      (projection_item
+        (float))
+      (projection_item
+        (float))
+      (projection_item
+        (string))
+      (projection_item
+        (string))
+      (projection_item
+        (byte_string))
+      (projection_item
+        (boolean))
+      (projection_item
+        (null))
+      (projection_item
+        (temporal
+          (type_name)
+          (string)))
+      (projection_item
+        (parameter))
+      (projection_item
+        (quoted_identifier)))))
 
-==================
-Map literal
-==================
+====================
+Predicates
+====================
 
-RETURN {a: 1, b: 'two'}
-
----
-
-(source_file
-  (return_clause
-    (kw_return)
-    (return_item
-      (map_literal
-        (identifier)
-        (literal_expr
-          (int_literal))
-        (identifier)
-        (literal_expr
-          (string_literal))))))
-
-==================
-Function call
-==================
-
-MATCH (n:Person) RETURN count(n)
+RETURN x IS NOT NULL, x IS TYPED INT, x IN xs, x STARTS WITH 'a', x:A
 
 ---
 
 (source_file
-  (match_clause
-    (kw_match)
-    (pattern
-      (pattern_part
-        (node_pattern
+  (statement
+    (return_clause
+      (projection_item
+        (is_expression
+          (identifier)))
+      (projection_item
+        (is_expression
           (identifier)
-          (identifier)))))
-  (return_clause
-    (kw_return)
-    (return_item
-      (function_call
-        name: (kw_count)
-        (variable_expr
-          (identifier))))))
+          (type
+            (type_name))))
+      (projection_item
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (projection_item
+        (binary_expression
+          (identifier)
+          (string)))
+      (projection_item
+        (label_expression
+          (identifier)
+          (label_name))))))
+
+====================
+Lists and maps
+====================
+
+RETURN [1, 2][0..1], [x IN xs WHERE x > 1 | x.k], {match: 1}, n {.name, .*, k: 1}
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (index_expression
+          (list
+            (integer)
+            (integer))
+          (integer)
+          (integer)))
+      (projection_item
+        (list_comprehension
+          name: (identifier)
+          (identifier)
+          (where_clause
+            (binary_expression
+              (identifier)
+              (integer)))
+          (property_expression
+            (identifier)
+            property: (property_name))))
+      (projection_item
+        (map
+          (property_name)
+          (integer)))
+      (projection_item
+        (map_projection
+          (identifier)
+          (property_name)
+          (property_name)
+          (integer))))))
+
+====================
+Patterns as expressions
+====================
+
+RETURN (a)-->(b), (a) - (b), [(a)-->(b:B) | b.k], exists((a)--())
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (pattern_expression
+          (parenthesized_expression
+            (identifier))
+          (edge_pattern)
+          (node_pattern
+            name: (identifier))))
+      (projection_item
+        (binary_expression
+          (parenthesized_expression
+            (identifier))
+          (parenthesized_expression
+            (identifier))))
+      (projection_item
+        (pattern_comprehension
+          (pattern_expression
+            (parenthesized_expression
+              (identifier))
+            (edge_pattern)
+            (node_pattern
+              name: (identifier)
+              (label_name)))
+          (property_expression
+            (identifier)
+            property: (property_name))))
+      (projection_item
+        (function_call
+          name: (identifier)
+          (arguments
+            (pattern_expression
+              (parenthesized_expression
+                (identifier))
+              (edge_pattern)
+              (node_pattern))))))))
+
+====================
+Subqueries
+====================
+
+RETURN EXISTS { (a)-->() }, VALUE { RETURN 1 }
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (subquery_expression
+          (identifier)
+          (graph_pattern
+            (pattern
+              (node_pattern
+                name: (identifier))
+              (edge_pattern)
+              (node_pattern)))))
+      (projection_item
+        (subquery_expression
+          (block
+            (statement
+              (return_clause
+                (projection_item
+                  (integer))))))))))
+
+====================
+CASE
+====================
+
+RETURN CASE x WHEN 1, > 5 THEN 'a' ELSE 'b' END, all(y IN ys WHERE y)
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (case_expression
+          (identifier)
+          (integer)
+          (integer)
+          (string)
+          (string)))
+      (projection_item
+        (list_predicate
+          name: (identifier)
+          (identifier)
+          (where_clause
+            (identifier)))))))
+
+====================
+Types
+====================
+
+RETURN x :: LIST<INT NOT NULL> | STRING(5), CAST(x AS DECIMAL(5, 2)), TRIM(BOTH 'x' FROM y)
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (type_cast
+          (identifier)
+          (type
+            (type_name)
+            (type
+              (type_name)))
+          (type
+            (type_name)
+            (integer))))
+      (projection_item
+        (function_call
+          name: (identifier)
+          (arguments
+            (identifier)
+            (type
+              (type_name)
+              (integer)
+              (integer)))))
+      (projection_item
+        (function_call
+          name: (identifier)
+          (arguments
+            (temporal
+              (type_name)
+              (string))
+            (identifier)))))))

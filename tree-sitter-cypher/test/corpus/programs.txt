@@ -1,0 +1,323 @@
+====================
+A query
+====================
+
+MATCH (n:Person) WHERE n.age > 30 RETURN n.name AS name ORDER BY name DESC LIMIT 5
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier)
+            (label_name)))
+        (where_clause
+          (binary_expression
+            (property_expression
+              (identifier)
+              property: (property_name))
+            (integer)))))
+    (return_clause
+      (projection_item
+        (property_expression
+          (identifier)
+          property: (property_name))
+        alias: (identifier))
+      (order_by_clause
+        (order_item
+          (identifier)))
+      (limit_clause
+        (integer)))))
+
+====================
+Several statements
+====================
+
+START TRANSACTION READ WRITE
+INSERT (:A {k: 1});
+COMMIT
+
+---
+
+(source_file
+  (transaction_statement)
+  (statement
+    (create_clause
+      (pattern
+        (node_pattern
+          (label_name)
+          (map
+            (property_name)
+            (integer))))))
+  (transaction_statement))
+
+====================
+Session
+====================
+
+SESSION SET VALUE $x = 1
+SESSION RESET ALL PARAMETERS
+
+---
+
+(source_file
+  (session_statement
+    (parameter)
+    (integer))
+  (session_statement))
+
+====================
+Set operations and NEXT
+====================
+
+RETURN 1 AS x UNION ALL RETURN 2 AS x NEXT YIELD x RETURN x
+
+---
+
+(source_file
+  (statement
+    (return_clause
+      (projection_item
+        (integer)
+        alias: (identifier)))
+    (set_operation
+      (return_clause
+        (projection_item
+          (integer)
+          alias: (identifier))))
+    (next_statement
+      (yield_clause
+        (yield_item
+          name: (identifier)))
+      (return_clause
+        (projection_item
+          (identifier))))))
+
+====================
+Bindings and a block
+====================
+
+AT /a/b
+GRAPH g = CURRENT_GRAPH
+VALUE v INT = 1
+USE g { RETURN v }
+
+---
+
+(source_file
+  (statement
+    (at_schema_clause
+      (catalog_path
+        (identifier)
+        (identifier)))
+    (binding_definition
+      name: (identifier)
+      (identifier))
+    (binding_definition
+      name: (identifier)
+      (type
+        (type_name))
+      (integer))
+    (use_clause
+      (identifier))
+    (block
+      (statement
+        (return_clause
+          (projection_item
+            (identifier)))))))
+
+====================
+SELECT
+====================
+
+SELECT DISTINCT a.x AS x FROM g MATCH (a), h MATCH (b) GROUP BY x HAVING count(*) > 1
+
+---
+
+(source_file
+  (statement
+    (select_clause
+      (projection_item
+        (property_expression
+          (identifier)
+          property: (property_name))
+        alias: (identifier))
+      (from_clause
+        (identifier)
+        (match_clause
+          (graph_pattern
+            (pattern
+              (node_pattern
+                name: (identifier)))))
+        (identifier)
+        (match_clause
+          (graph_pattern
+            (pattern
+              (node_pattern
+                name: (identifier))))))
+      (group_by_clause
+        (identifier))
+      (having_clause
+        (binary_expression
+          (function_call
+            name: (identifier)
+            (arguments))
+          (integer))))))
+
+====================
+FOR, LET, FILTER and FINISH
+====================
+
+FOR x IN [1, 2] WITH OFFSET i LET y = x + i FILTER y > 1 FINISH
+
+---
+
+(source_file
+  (statement
+    (for_clause
+      name: (identifier)
+      (list
+        (integer)
+        (integer))
+      (identifier)
+      alias: (identifier))
+    (let_clause
+      (let_item
+        name: (identifier)
+        value: (binary_expression
+          (identifier)
+          (identifier))))
+    (filter_clause
+      (binary_expression
+        (identifier)
+        (integer)))
+    (finish_clause)))
+
+====================
+CALL
+====================
+
+CALL db.labels() YIELD label AS l CALL (l) { RETURN 1 AS one } RETURN *
+
+---
+
+(source_file
+  (statement
+    (call_clause
+      (procedure_name
+        (identifier)
+        (property_name))
+      (arguments)
+      (yield_clause
+        (yield_item
+          name: (identifier)
+          alias: (identifier))))
+    (call_clause
+      (variable_scope
+        (identifier))
+      (block
+        (statement
+          (return_clause
+            (projection_item
+              (integer)
+              alias: (identifier))))))
+    (return_clause
+      (projection_item))))
+
+====================
+Updates
+====================
+
+MERGE (n:A {k: $k}) ON CREATE SET n.t = 1, n:B REMOVE n.u DETACH DELETE n
+
+---
+
+(source_file
+  (statement
+    (merge_clause
+      (pattern
+        (node_pattern
+          name: (identifier)
+          (label_name)
+          (map
+            (property_name)
+            (parameter))))
+      (merge_action
+        (set_clause
+          (set_item
+            (property_expression
+              (identifier)
+              property: (property_name))
+            (integer))
+          (set_item
+            (label_expression
+              (identifier)
+              (label_name))))))
+    (remove_clause
+      (property_expression
+        (identifier)
+        property: (property_name)))
+    (delete_clause
+      (identifier))))
+
+====================
+Catalog
+====================
+
+CREATE PROPERTY GRAPH IF NOT EXISTS s.g { (p :Person {name STRING NOT NULL}), (p)-[:KNOWS]->(p) }
+DROP SCHEMA IF EXISTS /old
+
+---
+
+(source_file
+  (statement
+    (catalog_statement
+      (identifier)
+      (property_name)
+      (type
+        (fields
+          (element_type
+            (identifier)
+            (label_name)
+            (fields
+              (field
+                (property_name)
+                (type
+                  (type_name)))))
+          (element_type
+            (identifier)
+            (label_name)
+            (identifier)))))
+    (catalog_statement
+      (catalog_path
+        (identifier)))))
+
+====================
+Soft keywords are names
+====================
+
+MATCH (graph:Match) RETURN graph.order, value, offset AS path
+
+---
+
+(source_file
+  (statement
+    (match_clause
+      (graph_pattern
+        (pattern
+          (node_pattern
+            name: (identifier)
+            (label_name)))))
+    (return_clause
+      (projection_item
+        (property_expression
+          (identifier)
+          property: (property_name)))
+      (projection_item
+        (identifier))
+      (projection_item
+        (identifier)
+        alias: (identifier)))))

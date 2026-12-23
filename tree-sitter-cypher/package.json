@@ -1,7 +1,7 @@
 {
   "name": "tree-sitter-cypher",
   "version": "0.0.1",
-  "description": "Tree-sitter grammar for Cypher / GQL, parity-tested against the cyrs Rust parser",
+  "description": "Tree-sitter grammar for openCypher and GQL, parity-tested against the cyrs Rust parser",
   "keywords": [
     "tree-sitter",
     "parser",
@@ -12,7 +12,7 @@
   "author": "cyrs contributors",
   "repository": {
     "type": "git",
-    "url": "https://github.com/phallsignup/cyrs"
+    "url": "https://github.com/phall1/cyrs"
   },
   "main": "bindings/node",
   "scripts": {

@@ -1,711 +1,1106 @@
 /**
- * tree-sitter-cypher — Cypher / GQL grammar for the tree-sitter runtime.
+ * tree-sitter grammar for openCypher 9 and GQL (ISO/IEC 39075:2024).
  *
- * v1 scope (cy-h0p). Covers the cyrs v1 TCK surface plus additional
- * openCypher v9 / GQL-aligned constructs the cyrs Rust parser will accept:
- *
- *   - v0 baseline: MATCH / OPTIONAL MATCH / WHERE / WITH / RETURN /
- *     UNWIND / CREATE / MERGE / SET / REMOVE / DELETE.
- *   - UNION / UNION ALL at the top level (between SingleQuery tails).
- *   - CALL <procedure>(args) YIELD ... — the non-subquery form. The
- *     block-subquery form `CALL { ... }` is banned by spec §9.3 and
- *     falls out as an ERROR node because this rule requires `(` after
- *     the procedure name.
- *   - `shortestPath` / `allShortestPaths` patterns (spec §19).
- *   - Map projection: `n { .name, .age, *, key: expr }` (spec §19).
- *   - Pattern predicates: `EXISTS( (a)-->(b) )` (the call form). The
- *     block form `EXISTS { ... }` is banned by spec §9.3 and falls out
- *     as ERROR because the rule requires `(` after EXISTS.
- *   - List comprehension: `[x IN xs WHERE p | expr]` including the
- *     predicate-only and map-only forms.
- *   - List predicates: `ALL|ANY|NONE|SINGLE(x IN xs WHERE p)`.
- *   - List indexing / slicing: `xs[0]`, `xs[0..3]`, `xs[..3]`, `xs[1..]`.
- *
- * Rejections (§9.3): `CALL { ... }` block subquery, `EXISTS { ... }`
- * block subquery, `SHOW ...`, `CYPHER` prefixes, `LOAD CSV`, APOC
- * procedures. These all fall out naturally as ERROR nodes because
- * there is no grammar rule that accepts them — `SHOW` / `LOAD` / `CYPHER`
- * are not clause-start keywords; `CALL {` / `EXISTS {` do not match
- * because the call-shape rule demands `(`.
- *
- * The Rust CST in `cypher-syntax` remains authoritative — this grammar
- * is a parallel hand-maintained artefact kept in lock-step by the
- * `cargo xtask tree-sitter-parity` harness.
- *
- * Notes:
- * - Keywords are matched case-insensitively via the `caseKw` helper. Cypher
- *   keywords are not reserved at the identifier level per the GQL spec, but
- *   at the TCK v1 surface they behave reservedly — this grammar treats them
- *   as reserved to keep the LL(1) dispatch unambiguous.
- * - Operator precedence climbs roughly OR < AND < NOT < comparison <
- *   string-op < addition < multiplication < power < unary < postfix.
+ * The parser in `crates/cyrs-syntax` is authoritative; `cargo xtask
+ * tree-sitter-parity` checks that everything it is known to accept parses
+ * here. This grammar is for editors, so it is looser on purpose: clause
+ * order, the words of a type and the pieces of a catalog path are free.
  */
+
+/// <reference types="tree-sitter-cli/dsl" />
+// @ts-check
 
 const PREC = {
   or: 1,
   xor: 2,
   and: 3,
   not: 4,
-  comparison: 5,
-  string_op: 6,
-  add: 7,
-  mul: 8,
-  pow: 9,
-  unary: 10,
-  postfix: 11,
-  primary: 12,
-  // Map-projection "{...}" after a variable outranks map-literal parsing
-  // inside return items so `RETURN n { .name }` projects `n` rather than
-  // shift-reducing the trailing map as a separate return item.
-  map_projection: 13,
+  compare: 5,
+  predicate: 6,
+  concat: 7,
+  add: 8,
+  multiply: 9,
+  power: 10,
+  sign: 11,
+  braces: 12, // `n {.name}`, but `USE g { … }`
+  object: 13,
+  postfix: 14,
 };
 
-/** Case-insensitive keyword matcher. */
-function caseKw(word) {
-  const chars = word
-    .split("")
-    .map((c) =>
-      /[a-zA-Z]/.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c,
-    )
-    .join("");
-  return new RegExp(chars);
-}
+/** Case-insensitive keyword, shown as `"WORD"` in the tree. */
+const kw = (word) => alias(new RegExp(word, "i"), word);
 
-/** Helper: comma-separated list of `rule`, at least one element. */
-function commaSep1(rule) {
-  return seq(rule, repeat(seq(",", rule)));
-}
+/** Several keywords in a row. */
+const kws = (words) => seq(...words.split(" ").map(kw));
+
+/** One of several keywords. */
+const oneOf = (words) => choice(...words.split(" ").map(kw));
+
+const sep1 = (rule, separator) => seq(rule, repeat(seq(separator, rule)));
+const commaSep1 = (rule) => sep1(rule, ",");
+const trailingComma = (rule) => seq(commaSep1(rule), optional(","));
+const commaSep = (rule) => optional(commaSep1(rule));
+
+/** The rules in order, each of them optional, but at least one. */
+const someOf = (...rules) =>
+  choice(
+    ...rules.map((rule, i) => seq(rule, ...rules.slice(i + 1).map(optional))),
+  );
+
+const graphOrType = seq(
+  optional(kw("PROPERTY")),
+  kw("GRAPH"),
+  optional(prec(1, kw("TYPE"))), // Rather than a graph called `type`.
+);
+
+/** Keywords in the place of a name. */
+const names = ($, words, name = $.identifier) =>
+  choice(...words.split(" ").map((word) => alias(new RegExp(word, "i"), name)));
+
+/** What a statement can begin with, for `n {order: 1}`. */
+const CLAUSES =
+  "AT BINDING CALL CREATE DELETE DETACH DROP FILTER FINISH FOR GRAPH INSERT LET LIMIT " +
+  "MATCH MERGE NODETACH OFFSET OPTIONAL ORDER PROPERTY REMOVE RETURN SELECT SET SKIP " +
+  "TABLE UNWIND USE VALUE WHERE WITH";
+
+// tree-sitter's `\p{L}` has only the end points of the large CJK blocks.
+const LETTER =
+  "\\p{L}\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7a3\\u{20000}-\\u{323af}";
+
+const PARAMETER_NAME = new RegExp(
+  `[${LETTER}\\p{N}_]+|"([^"]|"")*"|\`([^\`]|\`\`)*\``,
+  "u",
+);
 
 module.exports = grammar({
   name: "cypher",
 
-  extras: ($) => [/\s+/, $.line_comment, $.block_comment],
-
   word: ($) => $.identifier,
 
+  extras: ($) => [/[\s\x1c-\x1f\u0085\u180e]+/, $.comment],
+
   conflicts: ($) => [
-    // `EXISTS((n) ...)` is ambiguous until we see either `)` (function
-    // call of a variable inside a paren-expr) or `-` (pattern predicate).
-    // Declare the conflict explicitly so tree-sitter generates a GLR
-    // table rather than aborting; precedence picks `pattern_predicate`
-    // when a relationship follows.
-    [$.node_pattern, $.variable_expr],
-    [$.node_pattern, $.map_projection_base],
-    // `({})` is ambiguous: inside a paren-expr it's a map_literal; inside
-    // a node_pattern it's a property_map. Both share the empty-map shape.
-    [$.property_map, $.map_literal],
+    // `any(x)` or `any(x IN xs WHERE p)`
+    [$._name, $.list_predicate],
+    // `exists(n.p)` or `exists((n)-->())`
+    [$._name, $.exists_expression],
+    // `value {.a}` or `VALUE { RETURN 1 }`
+    [$._name, $.subquery_expression],
+    // `(a) - [1]` or `(a)-[r]->(b)`
+    [$._primary, $.pattern_expression],
+    // `FROM g MATCH (a), h MATCH (b)`: the comma is not in the pattern.
+    [$.graph_pattern],
+    // `FOR x IN xs WITH OFFSET i` or `FOR x IN xs WITH offset AS o`
+    [$.for_clause],
   ],
 
   rules: {
-    // ===================================================================
-    // Root — one or more statements, each a single-query with optional
-    // UNION tails. Statements are `;`-separated.
-    // ===================================================================
     source_file: ($) =>
+      seq(
+        repeat(
+          choice(
+            seq(optional($.statement), ";"),
+            seq(
+              optional($.statement),
+              choice($.session_statement, $.transaction_statement),
+            ),
+          ),
+        ),
+        optional($.statement),
+      ),
+
+    // --- Programs --------------------------------------------------------
+
+    session_statement: ($) =>
       prec.right(
         seq(
-          $._statement,
-          repeat(seq(";", $._statement)),
-          optional(";"),
+          kw("SESSION"),
+          choice(
+            kw("CLOSE"),
+            seq(
+              kw("RESET"),
+              optional(
+                choice(
+                  seq(optional(kw("ALL")), oneOf("PARAMETERS CHARACTERISTICS")),
+                  seq(optional(kw("PROPERTY")), kw("GRAPH")),
+                  kw("SCHEMA"),
+                  kws("TIME ZONE"),
+                  seq(optional(kw("PARAMETER")), $.parameter),
+                ),
+              ),
+            ),
+            seq(
+              kw("SET"),
+              choice(
+                seq(kw("SCHEMA"), $._object),
+                seq(kws("TIME ZONE"), $.string),
+                seq(
+                  choice($._binding_kind, kw("VALUE")),
+                  choice(
+                    $._object,
+                    prec(
+                      1,
+                      seq(
+                        optional(kws("IF NOT EXISTS")),
+                        $.parameter,
+                        $._initializer,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
 
-    _statement: ($) =>
-      prec.right(seq($._single_query, repeat($.union_tail))),
+    transaction_statement: ($) =>
+      choice(
+        seq(
+          kws("START TRANSACTION"),
+          commaSep(seq(kw("READ"), oneOf("ONLY WRITE"))),
+        ),
+        kw("COMMIT"),
+        kw("ROLLBACK"),
+      ),
 
-    _single_query: ($) => repeat1($._clause),
-
-    /// `UNION` / `UNION ALL` followed by another single-query body.
-    union_tail: ($) =>
+    statement: ($) =>
       prec.right(
         seq(
-          $.kw_union,
-          optional($.kw_all),
-          $._single_query,
+          optional($.at_schema_clause),
+          repeat($.binding_definition),
+          $._query,
+          repeat(choice($.set_operation, $.next_statement)),
         ),
       ),
+
+    at_schema_clause: ($) => seq(kw("AT"), $._object),
+
+    binding_definition: ($) =>
+      seq(
+        choice($._binding_kind, kw("VALUE")),
+        field("name", $._name),
+        $._initializer,
+      ),
+
+    // As an operand, `graph(x)` and `table[0]` are a call and an index.
+    _binding_kind: ($) =>
+      prec(
+        -1,
+        choice(
+          seq(optional(kw("PROPERTY")), kw("GRAPH")),
+          seq(optional(kw("BINDING")), kw("TABLE")),
+        ),
+      ),
+
+    _initializer: ($) =>
+      seq(
+        optional($._typed),
+        "=",
+        choice($._expression, $.catalog_path, $.block),
+      ),
+
+    _query: ($) => prec.right(repeat1(choice($._clause, $.block))),
+
+    set_operation: ($) =>
+      seq(
+        oneOf("UNION EXCEPT INTERSECT OTHERWISE"),
+        optional(oneOf("ALL DISTINCT")),
+        $._query,
+      ),
+
+    next_statement: ($) =>
+      prec.right(seq(kw("NEXT"), optional($.yield_clause), optional($._query))),
+
+    block: ($) => seq("{", $.statement, "}"),
+
+    // --- Catalog ---------------------------------------------------------
+
+    catalog_statement: ($) =>
+      prec.right(
+        choice(
+          seq(
+            kw("CREATE"),
+            optional(kws("OR REPLACE")),
+            choice(
+              seq(kw("SCHEMA"), $._if_not_exists_name),
+              seq(
+                graphOrType,
+                $._if_not_exists_name,
+                optional(
+                  choice(
+                    $._typed,
+                    seq(
+                      optional($._annotation),
+                      choice(
+                        $.catalog_path,
+                        seq($.identifier, repeat1(seq(".", $._key))),
+                      ),
+                    ),
+                  ),
+                ),
+                optional($.graph_source),
+              ),
+            ),
+          ),
+          seq(
+            kw("DROP"),
+            choice(kw("SCHEMA"), graphOrType),
+            optional(kws("IF EXISTS")),
+            $._qualified_name,
+          ),
+        ),
+      ),
+
+    _if_not_exists_name: ($) =>
+      seq(optional(kws("IF NOT EXISTS")), $._qualified_name),
+
+    _qualified_name: ($) =>
+      prec.right(
+        choice($.catalog_path, seq($._identifier, repeat(seq(".", $._key)))),
+      ),
+
+    graph_source: ($) =>
+      choice(
+        seq(kw("LIKE"), $._object),
+        seq(optional(kw("AS")), kws("COPY OF"), $._object),
+        seq(kw("AS"), $.fields),
+      ),
+
+    // A graph, table or schema: a path, or an expression that yields one.
+    _object: ($) =>
+      prec(
+        PREC.object,
+        choice(
+          $.catalog_path,
+          $._primary,
+          prec(1, seq(kw("VARIABLE"), $._primary)),
+        ),
+      ),
+
+    // `/a/b`, `../g`, `HOME_SCHEMA g`, `$$schema/g`, `a.b`.
+    catalog_path: ($) =>
+      prec.right(
+        PREC.object + 1,
+        seq(
+          choice(
+            "/",
+            ".",
+            $._here,
+            $._parent,
+            oneOf("HOME_SCHEMA CURRENT_SCHEMA"),
+            $.substituted_parameter,
+          ),
+          repeat(choice("/", $._parent, $._identifier)),
+          repeat(seq(".", $._key)),
+        ),
+      ),
+
+    _here: (_) => alias(/\.\s*\//, "./"),
+    _parent: (_) => alias(/\.\.\s*\//, "../"),
+
+    // --- Clauses ---------------------------------------------------------
 
     _clause: ($) =>
       choice(
+        $.catalog_statement,
+        $.use_clause,
         $.match_clause,
-        $.optional_match_clause,
+        $.optional_clause,
+        $.call_clause,
+        $.let_clause,
+        $.for_clause,
+        $.unwind_clause,
+        $.filter_clause,
         $.with_clause,
         $.return_clause,
-        $.unwind_clause,
+        $.select_clause,
+        $.finish_clause,
         $.create_clause,
         $.merge_clause,
         $.set_clause,
         $.remove_clause,
         $.delete_clause,
-        $.call_clause,
+        $.where_clause,
+        $._result_clause,
       ),
 
-    // ===================================================================
-    // Clauses
-    // ===================================================================
+    use_clause: ($) => seq(kw("USE"), $._object),
+
     match_clause: ($) =>
-      prec.right(seq($.kw_match, $.pattern, optional($.where_clause))),
+      prec.right(seq(kw("MATCH"), $.graph_pattern, optional($.yield_clause))),
 
-    optional_match_clause: ($) =>
-      prec.right(
-        seq(
-          $.kw_optional,
-          $.kw_match,
-          $.pattern,
-          optional($.where_clause),
-        ),
-      ),
-
-    where_clause: ($) => seq($.kw_where, $._expression),
-
-    with_clause: ($) =>
-      prec.right(
-        seq(
-          $.kw_with,
-          optional($.kw_distinct),
-          $._return_items,
-          optional($.order_by),
-          optional($.skip_subclause),
-          optional($.limit_subclause),
-          optional($.where_clause),
-        ),
-      ),
-
-    return_clause: ($) =>
-      prec.right(
-        seq(
-          $.kw_return,
-          optional($.kw_distinct),
-          $._return_items,
-          optional($.order_by),
-          optional($.skip_subclause),
-          optional($.limit_subclause),
-        ),
-      ),
-
-    _return_items: ($) => commaSep1($.return_item),
-
-    return_item: ($) =>
-      seq($._expression, optional(seq($.kw_as, $.identifier))),
-
-    order_by: ($) => seq($.kw_order, $.kw_by, commaSep1($.order_item)),
-
-    order_item: ($) =>
+    optional_clause: ($) =>
       seq(
-        $._expression,
-        optional(
-          choice(
-            $.kw_ascending,
-            $.kw_asc,
-            $.kw_descending,
-            $.kw_desc,
-          ),
+        kw("OPTIONAL"),
+        choice(
+          $.match_clause,
+          $.call_clause,
+          seq("{", $._matches, "}"),
+          seq("(", $._matches, ")"),
         ),
       ),
 
-    skip_subclause: ($) => seq($.kw_skip, $._expression),
-    limit_subclause: ($) => seq($.kw_limit, $._expression),
+    _matches: ($) => repeat1(choice($.match_clause, $.optional_clause)),
 
-    unwind_clause: ($) =>
-      seq($.kw_unwind, $._expression, $.kw_as, $.identifier),
-
-    create_clause: ($) => seq($.kw_create, $.pattern),
-
-    merge_clause: ($) =>
-      prec.right(seq($.kw_merge, $.pattern, repeat($.merge_action))),
-
-    merge_action: ($) =>
-      seq(
-        $.kw_on,
-        choice($.kw_create, $.kw_match),
-        $.set_clause,
-      ),
-
-    set_clause: ($) => seq($.kw_set, commaSep1($.set_item)),
-
-    set_item: ($) =>
-      choice(
-        // Property assignment or variable replace: a.b.c = expr OR v = expr
-        seq($._expression, "=", $._expression),
-        // Label setting: v:Label[:Label]*
-        seq($.identifier, $._label_list),
-      ),
-
-    remove_clause: ($) => seq($.kw_remove, commaSep1($.remove_item)),
-
-    remove_item: ($) =>
-      choice(
-        $.property_access_expr,
-        seq($.identifier, $._label_list),
-      ),
-
-    delete_clause: ($) =>
-      seq(
-        optional($.kw_detach),
-        $.kw_delete,
-        commaSep1($._expression),
-      ),
-
-    /// `CALL <procedure>(args) YIELD (items | *)` — non-subquery form.
-    ///
-    /// `CALL { ... }` block subqueries are banned by spec §9.3; this rule
-    /// requires `(` after the procedure name so block forms fall through
-    /// as ERROR nodes rather than being accepted. The procedure name
-    /// itself is a dotted identifier path, e.g. `db.labels`,
-    /// `org.neo4j.internal.myProc`.
     call_clause: ($) =>
       prec.right(
         seq(
-          $.kw_call,
-          $.procedure_name,
-          "(",
-          optional(commaSep1($._expression)),
-          ")",
-          optional($.yield_subclause),
+          kw("CALL"),
+          choice(
+            seq($.procedure_name, optional($.arguments)),
+            seq(optional($.variable_scope), $.block),
+          ),
+          optional($.yield_clause),
         ),
       ),
 
-    procedure_name: ($) =>
-      seq($.identifier, repeat(seq(".", $.identifier))),
+    procedure_name: ($) => $._qualified_name,
 
-    yield_subclause: ($) =>
-      seq(
-        $.kw_yield,
-        choice("*", commaSep1($.yield_item)),
-      ),
+    variable_scope: ($) => seq("(", commaSep($._name), ")"),
 
-    yield_item: ($) =>
-      seq($.identifier, optional(seq($.kw_as, $.identifier))),
+    yield_clause: ($) =>
+      prec.right(seq(kw("YIELD"), choice("*", commaSep1($.yield_item)))),
 
-    // ===================================================================
-    // Patterns
-    // ===================================================================
-    pattern: ($) => commaSep1($.pattern_part),
+    yield_item: ($) => seq(field("name", $._identifier), optional($._alias)),
 
-    pattern_part: ($) => choice($.named_pattern_part, $._anonymous_pattern),
+    _alias: ($) => seq(kw("AS"), field("alias", $._identifier)),
 
-    named_pattern_part: ($) =>
-      seq(field("name", $.identifier), "=", $._anonymous_pattern),
+    let_clause: ($) => prec.right(1, seq(kw("LET"), commaSep1($.let_item))),
 
-    _anonymous_pattern: ($) =>
-      choice(
-        $.shortest_path_pattern,
-        seq($.node_pattern, repeat(seq($.rel_pattern, $.node_pattern))),
-      ),
-
-    /// `shortestPath(pattern)` / `allShortestPaths(pattern)` — the pattern
-    /// between the parentheses is a normal anonymous node/rel chain.
-    shortest_path_pattern: ($) =>
-      seq(
-        choice($.kw_shortest_path, $.kw_all_shortest_paths),
-        "(",
-        $.node_pattern,
-        repeat(seq($.rel_pattern, $.node_pattern)),
-        ")",
-      ),
-
-    node_pattern: ($) =>
-      seq(
-        "(",
-        optional($.identifier),
-        optional($._label_list),
-        optional($.property_map),
-        ")",
-      ),
-
-    _label_list: ($) => repeat1(seq(":", $.identifier)),
-
-    rel_pattern: ($) =>
-      choice(
-        // -[detail]->
-        seq("-", optional($.rel_detail), "-", ">"),
-        // <-[detail]-
-        seq("<", "-", optional($.rel_detail), "-"),
-        // -[detail]-
-        seq("-", optional($.rel_detail), "-"),
-      ),
-
-    rel_detail: ($) =>
-      seq(
-        "[",
-        optional($.identifier),
-        optional($._rel_type_expr),
-        optional($.rel_length),
-        optional($.property_map),
-        "]",
-      ),
-
-    _rel_type_expr: ($) =>
-      seq(
-        ":",
-        $.identifier,
-        repeat(seq("|", optional(":"), $.identifier)),
-      ),
-
-    rel_length: ($) =>
-      seq(
-        "*",
-        optional(
+    let_item: ($) =>
+      prec(
+        PREC.predicate + 1, // The `IN` of a `LET … IN … END` ends the item.
+        seq(
           choice(
-            seq($.int_literal, "..", optional($.int_literal)),
-            seq("..", optional($.int_literal)),
-            $.int_literal,
+            field("name", $._name),
+            seq(kw("VALUE"), field("name", $._name), optional($._typed)),
+          ),
+          "=",
+          field("value", $._expression),
+        ),
+      ),
+
+    for_clause: ($) =>
+      seq(
+        kw("FOR"),
+        field("name", $._name),
+        kw("IN"),
+        $._expression,
+        optional(
+          // `WITH OFFSET i` or `WITH ORDINALITY i`
+          seq(kw("WITH"), $.identifier, field("alias", $._name)),
+        ),
+      ),
+
+    unwind_clause: ($) => seq(kw("UNWIND"), $._expression, $._alias),
+
+    filter_clause: ($) =>
+      seq(kw("FILTER"), optional(kw("WHERE")), $._expression),
+
+    where_clause: ($) => seq(kw("WHERE"), $._expression),
+
+    finish_clause: (_) => kw("FINISH"),
+
+    with_clause: ($) => prec.right(seq(kw("WITH"), $._projection)),
+    return_clause: ($) => prec.right(seq(kw("RETURN"), $._projection)),
+    select_clause: ($) => prec.right(seq(kw("SELECT"), $._projection)),
+
+    _projection: ($) =>
+      prec.right(
+        seq(
+          optional(oneOf("DISTINCT ALL")),
+          commaSep1($.projection_item),
+          repeat(
+            choice(
+              $.exclude_clause,
+              $.from_clause,
+              $.where_clause,
+              $.group_by_clause,
+              $.having_clause,
+              $._result_clause,
+            ),
           ),
         ),
       ),
 
-    property_map: ($) =>
+    projection_item: ($) =>
+      seq(choice("*", $._expression), optional($._alias), optional($._order)),
+
+    exclude_clause: ($) => seq(kw("EXCLUDE"), commaSep1($._name)),
+
+    from_clause: ($) =>
       seq(
-        "{",
-        optional(commaSep1(seq($.identifier, ":", $._expression))),
-        "}",
+        kw("FROM"),
+        commaSep1(
+          choice(
+            $.block,
+            seq($._object, choice($.block, $.match_clause, $.optional_clause)),
+          ),
+        ),
       ),
 
-    // ===================================================================
-    // Expressions
-    // ===================================================================
+    group_by_clause: ($) => seq(kws("GROUP BY"), $._expressions),
+
+    having_clause: ($) => seq(kw("HAVING"), $._expression),
+
+    _result_clause: ($) =>
+      choice($.order_by_clause, $.offset_clause, $.limit_clause),
+
+    order_by_clause: ($) => seq(kws("ORDER BY"), commaSep1($.order_item)),
+
+    // Only a `projection_item` may have an alias and only this a direction.
+    // Both take both, because parser states that expect `AS` but not `ASC`,
+    // which it is a prefix of, would double the states of an expression.
+    order_item: ($) =>
+      seq($._expression, optional($._alias), optional($._order)),
+
+    _order: (_) =>
+      someOf(
+        oneOf("ASC ASCENDING DESC DESCENDING"),
+        seq(kw("NULLS"), oneOf("FIRST LAST")),
+      ),
+
+    offset_clause: ($) => seq(oneOf("OFFSET SKIP"), $._expression),
+
+    limit_clause: ($) => seq(kw("LIMIT"), $._expression),
+
+    create_clause: ($) => seq(oneOf("CREATE INSERT"), commaSep1($.pattern)),
+
+    merge_clause: ($) =>
+      prec.right(seq(kw("MERGE"), $.pattern, repeat($.merge_action))),
+
+    merge_action: ($) => seq(kw("ON"), oneOf("CREATE MATCH"), $.set_clause),
+
+    set_clause: ($) => seq(kw("SET"), commaSep1($.set_item)),
+
+    // `n.p = 1`, `n += {}`, `n IS A`; `n:A` is a primary.
+    set_item: ($) =>
+      seq(
+        $._primary,
+        optional(
+          choice(
+            seq(choice("=", alias(/\+\s*=/, "+=")), $._expression),
+            $._is_label,
+          ),
+        ),
+      ),
+
+    remove_clause: ($) =>
+      seq(kw("REMOVE"), commaSep1(seq($._primary, optional($._is_label)))),
+
+    delete_clause: ($) =>
+      seq(optional(oneOf("DETACH NODETACH")), kw("DELETE"), $._expressions),
+
+    // --- Patterns --------------------------------------------------------
+
+    graph_pattern: ($) =>
+      seq(
+        optional($.match_mode),
+        commaSep1($.pattern),
+        optional(seq(kw("KEEP"), $.path_prefix)),
+        optional(prec(1, $.where_clause)),
+      ),
+
+    match_mode: (_) =>
+      seq(
+        oneOf("REPEATABLE DIFFERENT"),
+        oneOf("ELEMENT ELEMENTS EDGE EDGES RELATIONSHIP RELATIONSHIPS"),
+        optional(kw("BINDINGS")),
+      ),
+
+    pattern: ($) =>
+      seq(
+        optional(seq(field("name", $._pattern_name), "=")),
+        optional($.path_prefix),
+        $._path,
+      ),
+
+    _pattern_name: ($) =>
+      choice(
+        $._name,
+        names(
+          $,
+          "ACYCLIC ALLSHORTESTPATHS DIFFERENT REPEATABLE SHORTEST SHORTESTPATH SIMPLE TRAIL WALK",
+        ),
+      ),
+
+    path_prefix: ($) =>
+      prec.right(
+        1,
+        seq(
+          choice(
+            $._path_mode,
+            kws("ALL SHORTEST"),
+            kw("ALL"),
+            seq(kw("ANY"), optional(choice(kw("SHORTEST"), $._count))),
+            seq(kw("SHORTEST"), optional($._count)),
+          ),
+          optional($._path_mode),
+          optional(oneOf("PATH PATHS")),
+          optional(oneOf("GROUP GROUPS")),
+        ),
+      ),
+
+    _path_mode: (_) => oneOf("WALK TRAIL SIMPLE ACYCLIC"),
+    _count: ($) => choice($.integer, $.parameter),
+
+    _path: ($) =>
+      choice(
+        $.shortest_path,
+        sep1(
+          repeat1(
+            seq(
+              choice(
+                $.node_pattern,
+                $.edge_pattern,
+                $.simplified_path,
+                $.parenthesized_path,
+              ),
+              optional($.quantifier),
+            ),
+          ),
+          choice("|", "|+|"),
+        ),
+      ),
+
+    shortest_path: ($) =>
+      seq(oneOf("SHORTESTPATH ALLSHORTESTPATHS"), "(", $._path, ")"),
+
+    parenthesized_path: ($) =>
+      seq("(", $.pattern, optional($.where_clause), ")"),
+
+    // `*`, `{2}`, `{1,3}`. One token, or `{` could also open a block.
+    quantifier: (_) =>
+      choice("*", "+", "?", /\{\s*(\w+\s*(,\s*\w*\s*)?|,\s*\w*\s*)\}/),
+
+    node_pattern: ($) => seq("(", optional($._element), ")"),
+
+    _element: ($) =>
+      someOf(
+        field("name", $._pattern_name),
+        $._label_spec,
+        $.hop_range,
+        choice($.map, $.parameter),
+        $.where_clause,
+      ),
+
+    hop_range: ($) =>
+      prec.right(
+        seq("*", optional($.integer), optional(seq("..", optional($.integer)))),
+      ),
+
+    edge_pattern: ($) => choice("-", $._edge),
+
+    // Every edge but `-`, which is a minus in an expression.
+    _edge: ($) =>
+      choice(
+        ...["--", "-->", "<--", "<-->"].map((edge) => token(prec(1, edge))),
+        ...["->", "<-", "<->", "~", "~>", "<~"],
+        seq(
+          choice("-", "<-", "~", "<~"),
+          $._edge_detail,
+          choice("-", "->", "~", "~>", seq("-", ">")),
+        ),
+      ),
+
+    // In a `MATCH` these are two edges.
+    _spaced_edge: (_) => seq(choice("-", "<-"), choice("-", "->")),
+
+    _edge_detail: ($) => seq("[", optional($._element), "]"),
+
+    simplified_path: ($) =>
+      seq(
+        choice("-", "<-", "~", "<~"),
+        "/",
+        $._simplified,
+        "/",
+        choice("-", "->", "~", "~>"),
+      ),
+
+    _simplified: ($) =>
+      repeat1(
+        choice(
+          $._label_name,
+          $.quantifier,
+          ...["|", "|+|", "&", "!", "<", "<~", "~", "-", ">", "~>", "->"],
+          seq("(", $._simplified, ")"),
+        ),
+      ),
+
+    // --- Labels ----------------------------------------------------------
+
+    _label_spec: ($) => choice(seq(":", $._label), $._is_label),
+
+    _is_label: ($) => seq(kw("IS"), $._label),
+
+    _label: ($) =>
+      choice(
+        $._label_name,
+        "%",
+        seq("(", $._label, ")"),
+        prec(3, seq("!", $._label)),
+        prec.left(2, seq($._label, "&", $._label)),
+        prec.left(1, seq($._label, choice("|", ":"), optional(":"), $._label)),
+      ),
+
+    _label_name: ($) =>
+      choice(
+        alias($.identifier, $.label_name),
+        alias($.quoted_identifier, $.label_name),
+        alias($._double_quoted, $.label_name),
+      ),
+
+    // --- Expressions -----------------------------------------------------
+
     _expression: ($) =>
       choice(
-        $.binary_expr,
-        $.unary_expr,
+        $.binary_expression,
+        $.unary_expression,
+        $.is_expression,
+        $.type_cast,
         $._primary,
       ),
 
-    binary_expr: ($) =>
+    binary_expression: ($) =>
       choice(
-        prec.left(PREC.or, seq($._expression, $.kw_or, $._expression)),
-        prec.left(PREC.xor, seq($._expression, $.kw_xor, $._expression)),
-        prec.left(PREC.and, seq($._expression, $.kw_and, $._expression)),
-        prec.left(
-          PREC.comparison,
-          seq(
-            $._expression,
-            choice("=", "<>", "!=", "<", "<=", ">", ">=", $.kw_in),
-            $._expression,
-          ),
-        ),
-        prec.left(
-          PREC.string_op,
-          seq(
-            $._expression,
+        ...[
+          [PREC.or, kw("OR")],
+          [PREC.xor, kw("XOR")],
+          [PREC.and, kw("AND")],
+          [PREC.compare, $._comparison],
+          [
+            PREC.predicate,
             choice(
-              seq($.kw_starts, $.kw_with),
-              seq($.kw_ends, $.kw_with),
-              $.kw_contains,
+              ...["=~", kw("IN"), kw("CONTAINS")],
+              ...[kws("STARTS WITH"), kws("ENDS WITH")],
             ),
-            $._expression,
-          ),
+          ],
+          [PREC.concat, "||"],
+          [PREC.add, choice("+", "-")],
+          [PREC.multiply, choice("*", "/", "%", kw("DIV"))],
+          [PREC.power, "^"],
+        ].map(([level, operator]) =>
+          prec.left(level, seq($._expression, operator, $._expression)),
         ),
-        prec.left(PREC.add, seq($._expression, choice("+", "-"), $._expression)),
-        prec.left(
-          PREC.mul,
-          seq($._expression, choice("*", "/", "%"), $._expression),
-        ),
-        prec.right(PREC.pow, seq($._expression, "^", $._expression)),
       ),
 
-    unary_expr: ($) =>
+    _comparison: (_) => choice("=", "<>", "!=", "<", "<=", ">", ">="),
+
+    unary_expression: ($) =>
       choice(
-        prec(PREC.not, seq($.kw_not, $._expression)),
-        prec(PREC.unary, seq("-", $._expression)),
-        prec(PREC.unary, seq("+", $._expression)),
+        prec(PREC.not, seq(kw("NOT"), $._expression)),
+        prec(PREC.sign, seq(choice("+", "-"), $._expression)),
       ),
+
+    is_expression: ($) =>
+      choice(
+        prec.left(PREC.predicate, seq($._expression, $._is)),
+        // `a = b IS TRUE` tests the comparison.
+        prec.left(PREC.compare, seq($._expression, $._is_truth)),
+      ),
+
+    _is_truth: (_) =>
+      seq(kw("IS"), optional(kw("NOT")), oneOf("TRUE FALSE UNKNOWN")),
+
+    _is: ($) =>
+      choice(
+        seq(
+          kw("IS"),
+          optional(kw("NOT")),
+          choice(
+            oneOf("NULL DIRECTED"),
+            seq(choice(kw("TYPED"), "::"), $._type),
+            seq(optional(oneOf("NFC NFD NFKC NFKD")), kw("NORMALIZED")),
+            seq(kw("LABELED"), $._label),
+            seq(oneOf("SOURCE DESTINATION"), kw("OF"), $._primary),
+          ),
+        ),
+        // As in `(n IS Person)-->()`.
+        prec(PREC.postfix, $._is_label),
+      ),
+
+    type_cast: ($) =>
+      prec.left(PREC.predicate, seq($._expression, "::", $._type)),
 
     _primary: ($) =>
       choice(
-        $.literal_expr,
-        $.list_comprehension,
-        $.list_predicate,
-        $.list_literal,
-        $.map_projection,
-        $.map_literal,
+        $._name,
+        $._literal,
         $.parameter,
-        $.case_expr,
-        $.pattern_predicate,
+        $.substituted_parameter,
+        $.parenthesized_expression,
+        alias($.unnamed_node, $.node_pattern),
+        $.pattern_expression,
+        $.list,
+        $.list_comprehension,
+        $.pattern_comprehension,
+        $.list_predicate,
+        $.map,
+        $.map_projection,
+        $.property_expression,
+        $.index_expression,
+        $.label_expression,
         $.function_call,
-        $.paren_expr,
-        $._postfix,
-        $.variable_expr,
+        $.case_expression,
+        $.let_expression,
+        $.exists_expression,
+        $.subquery_expression,
+        $.object_expression,
       ),
 
-    _postfix: ($) =>
+    property_expression: ($) =>
+      prec.left(
+        PREC.postfix,
+        seq(
+          choice(seq($._primary, "."), $._integer_dot),
+          field("property", $._key),
+        ),
+      ),
+
+    index_expression: ($) =>
+      prec.left(PREC.postfix, seq($._primary, $._brackets)),
+
+    _range: ($) => seq(optional($._expression), "..", optional($._expression)),
+
+    label_expression: ($) =>
+      prec.left(PREC.postfix, seq($._primary, ":", $._label)),
+
+    map_projection: ($) =>
+      prec.left(PREC.braces, seq($._primary, "{", optional($._projected), "}")),
+
+    _projected: ($) =>
+      seq(
+        choice(
+          $._projected_item,
+          seq(names($, CLAUSES, $.property_name), ":", $._expression),
+        ),
+        repeat(seq(",", $._projected_item)),
+        optional(","),
+      ),
+
+    _projected_item: ($) =>
+      choice("*", seq(".", choice("*", $._key)), $._key, $._entry),
+
+    // `VALUE { … }`, `EXISTS { … }`, `TABLE { … }`
+    subquery_expression: ($) =>
       choice(
-        $.property_access_expr,
-        $.subscript_expr,
-        $.is_null_expr,
-      ),
-
-    property_access_expr: ($) =>
-      prec.left(PREC.postfix, seq($._primary, ".", $.identifier)),
-
-    subscript_expr: ($) =>
-      prec.left(
-        PREC.postfix,
-        seq(
-          $._primary,
-          "[",
-          choice(
-            // slice [i..j] / [..j] / [i..] / [..]
-            seq(optional($._expression), "..", optional($._expression)),
-            $._expression,
-          ),
-          "]",
+        prec.left(
+          PREC.braces,
+          seq($._primary, "{", choice($.statement, $.graph_pattern), "}"),
         ),
+        // Even where a name cannot take braces: `USE VALUE { … }.g`.
+        prec.dynamic(1, seq(kw("VALUE"), $.block)),
       ),
 
-    is_null_expr: ($) =>
-      prec.left(
-        PREC.postfix,
-        seq(
-          $._primary,
-          $.kw_is,
-          optional($.kw_not),
-          $.kw_null,
-        ),
-      ),
-
-    paren_expr: ($) => seq("(", $._expression, ")"),
+    // `GRAPH g`, `BINDING TABLE t`
+    object_expression: ($) => seq($._binding_kind, $._object),
 
     function_call: ($) =>
-      prec(
-        PREC.primary,
+      prec.left(
+        PREC.postfix + 1,
         seq(
-          field("name", choice($.identifier, $.kw_count, $.kw_exists)),
-          "(",
-          optional(seq(optional($.kw_distinct), commaSep1($._expression))),
-          ")",
+          field("name", choice($._name, $.property_expression)),
+          $.arguments,
+          optional(seq(oneOf("DAY YEAR"), kw("TO"), oneOf("MONTH SECOND"))),
         ),
       ),
 
-    variable_expr: ($) => $.identifier,
+    arguments: ($) => seq("(", optional($._arguments), ")"),
 
-    /// `EXISTS( <anonymous-pattern> )` — the call-form pattern predicate
-    /// from spec §19. The block form `EXISTS { ... }` is §9.3-banned and
-    /// does NOT fit this rule because `{` is not the required opener.
-    ///
-    /// Precedence `primary + 1` prefers the pattern-predicate parse over
-    /// the plain `EXISTS(expr)` function_call when the parenthesised
-    /// content is a node pattern starting with `(`.
-    pattern_predicate: ($) =>
-      prec(
-        PREC.primary + 1,
-        seq(
-          $.kw_exists,
-          "(",
-          $.node_pattern,
-          repeat1(seq($.rel_pattern, $.node_pattern)),
-          ")",
-        ),
-      ),
+    _arguments: ($) =>
+      seq(optional(oneOf("DISTINCT ALL")), commaSep1($._argument)),
 
-    literal_expr: ($) =>
+    _argument: ($) =>
       choice(
-        $.int_literal,
-        $.float_literal,
-        $.string_literal,
-        $.bool_literal,
-        $.null_literal,
-      ),
-
-    list_literal: ($) =>
-      seq("[", optional(commaSep1($._expression)), "]"),
-
-    /// `[x IN xs (WHERE pred)? (| map_expr)?]`
-    ///
-    /// Precedence above `list_literal` so the `x IN xs` prefix commits
-    /// to the comprehension form before the list-literal rule could
-    /// reduce `x` as a variable expression followed by `IN` as a
-    /// comparison operator inside a list element.
-    list_comprehension: ($) =>
-      prec(
-        PREC.primary + 1,
-        seq(
-          "[",
-          $.identifier,
-          $.kw_in,
-          $._expression,
-          optional(seq($.kw_where, $._expression)),
-          optional(seq("|", $._expression)),
-          "]",
+        "*",
+        $._expression,
+        // `CAST(x AS INT)`
+        seq($._expression, kw("AS"), $._type),
+        // `TRIM(LEADING x FROM s)`
+        prec(
+          -1,
+          seq(
+            optional($.identifier),
+            optional($._expression),
+            kw("FROM"),
+            $._expression,
+          ),
         ),
       ),
 
-    /// `ALL|ANY|NONE|SINGLE(x IN xs WHERE pred)` — parses as a call shape
-    /// with a reserved predicate keyword as the function name. The
-    /// interior is the same `x IN xs WHERE pred` binding as the list
-    /// comprehension head (WHERE is required for list predicates).
-    list_predicate: ($) =>
-      prec(
-        PREC.primary + 1,
-        seq(
-          field(
-            "name",
+    case_expression: ($) => seq(kw("CASE"), $._case, kw("END")),
+
+    _case: ($) => someOf($._expression, repeat1($._when), $._else),
+
+    _when: ($) =>
+      seq(kw("WHEN"), commaSep1($._when_operand), kw("THEN"), $._expression),
+
+    _else: ($) => seq(kw("ELSE"), $._expression),
+
+    // A value, or a predicate without its left side.
+    _when_operand: ($) =>
+      choice(
+        $._expression,
+        seq($._comparison, $._expression),
+        $._is,
+        seq(":", $._label),
+      ),
+
+    // `LET x = a IN b END`. In `LET x = a OR b IN c END` the last item takes
+    // `b IN c`, so there may be no `IN` left.
+    let_expression: ($) => seq(choice($.let_clause, $._let_in), kw("END")),
+
+    _let_in: ($) => seq($.let_clause, kw("IN"), $._expression),
+
+    // With braces it is a `subquery_expression`.
+    exists_expression: ($) =>
+      seq(kw("EXISTS"), "(", choice($.graph_pattern, $._matches), ")"),
+
+    parenthesized_expression: ($) => seq("(", $._condition, ")"),
+
+    _condition: ($) => seq($._expression, optional($.where_clause)),
+
+    unnamed_node: ($) => seq("(", optional($._unnamed_element), ")"),
+
+    _unnamed_element: ($) =>
+      seq($._label_spec, optional($.map), optional($.where_clause)),
+
+    // The first node is an expression too: `(a)`, `(a:L)`, `(a {k: 1})`.
+    pattern_expression: ($) =>
+      prec.right(
+        prec.dynamic(
+          1,
+          seq(
             choice(
-              $.kw_all,
-              $.kw_any,
-              $.kw_none,
-              $.kw_single,
+              $.parenthesized_expression,
+              alias($.unnamed_node, $.node_pattern),
+            ),
+            repeat1(
+              seq(
+                choice(
+                  alias(choice($._edge, $._spaced_edge), $.edge_pattern),
+                  $.simplified_path,
+                ),
+                $.node_pattern,
+              ),
             ),
           ),
-          "(",
-          $.identifier,
-          $.kw_in,
-          $._expression,
-          $.kw_where,
-          $._expression,
-          ")",
         ),
       ),
 
-    map_literal: ($) =>
+    // `LIST [a, b]` is an `index_expression`, as `list[0]` is.
+    list: ($) => $._brackets,
+
+    // `[x IN xs, 1]` starts like a comprehension.
+    _brackets: ($) =>
       seq(
-        "{",
+        "[",
         optional(
-          commaSep1(seq(choice($.identifier, $.string_literal), ":", $._expression)),
+          choice(
+            $._expressions,
+            $._range,
+            seq($._iteration, ",", $._expressions),
+          ),
         ),
-        "}",
+        "]",
       ),
 
-    /// `<base> { .prop | .prop AS alias | key: expr | * }` —
-    /// map projection (spec §19). Base is a variable or property access.
-    ///
-    /// Split into a dedicated `map_projection_base` rule so the
-    /// conflict declaration at the top of this grammar can disambiguate
-    /// between `variable_expr` and this wrapper; tree-sitter then
-    /// prefers the projection parse when a `{` follows.
-    map_projection: ($) =>
-      prec.left(
-        PREC.map_projection,
+    _expressions: ($) => commaSep1($._expression),
+
+    list_comprehension: ($) => seq("[", $._comprehension, "]"),
+
+    _comprehension: ($) => seq($._iteration, optional(seq("|", $._expression))),
+
+    list_predicate: ($) =>
+      seq(oneOf("ALL ANY NONE SINGLE"), "(", $._iteration, ")"),
+
+    _iteration: ($) =>
+      prec(
+        1,
         seq(
-          $.map_projection_base,
-          "{",
-          optional(commaSep1($.map_projection_item)),
-          "}",
+          field("name", $._name),
+          kw("IN"),
+          $._expression,
+          optional($.where_clause),
         ),
       ),
 
-    map_projection_base: ($) => $.identifier,
+    // A path name parses as an equality: `[p = (a)-->(b) | p]`.
+    pattern_comprehension: ($) => seq("[", $._pattern_projection, "]"),
 
-    map_projection_item: ($) =>
+    _pattern_projection: ($) => seq($._condition, "|", $._expression),
+
+    map: ($) => seq("{", optional($._entries), "}"),
+
+    _entries: ($) => trailingComma($._entry),
+
+    _entry: ($) => seq($._key, ":", $._expression),
+
+    // --- Types -----------------------------------------------------------
+
+    _typed: ($) => seq(optional($._annotation), $._type),
+
+    _annotation: (_) => choice("::", kw("TYPED")),
+
+    _type: ($) => prec.right(sep1(choice($.type, $.element_type), "|")),
+
+    // `INT`, `SIGNED BIG INTEGER`, `LIST<INT NOT NULL>`, `DECIMAL(5, 2) LIST[3]`
+    type: ($) =>
+      prec.right(
+        seq(
+          choice($._type_word, $.fields, kw("NULL")),
+          repeat(
+            choice(
+              $._type_word,
+              $._type_suffix,
+              seq(
+                "(",
+                choice(commaSep1($.integer), repeat1($._type_name)),
+                ")",
+              ),
+            ),
+          ),
+        ),
+      ),
+
+    _type_word: ($) =>
+      prec.right(
+        choice(
+          $._type_name,
+          alias(/WITH\s+TIME\s+ZONE/i, $.type_name),
+          seq(
+            alias(choice(/LIST/i, /ARRAY/i, /ANY/i, /VALUE/i), $.type_name),
+            optional(seq("<", $._type, ">")),
+          ),
+        ),
+      ),
+
+    _type_name: ($) =>
       choice(
-        // .prop — selector
-        seq(".", $.identifier),
-        // key: expr — literal entry
-        seq($.identifier, ":", $._expression),
-        // * — all properties passthrough
-        "*",
+        alias($.identifier, $.type_name),
+        alias($.quoted_identifier, $.type_name),
       ),
 
-    case_expr: ($) =>
-      seq(
-        $.kw_case,
-        optional($._expression),
-        repeat1($.case_when_arm),
-        optional($.case_else_arm),
-        $.kw_end,
-      ),
+    _type_suffix: ($) =>
+      choice($.fields, kws("NOT NULL"), seq("[", $.integer, "]")),
 
-    case_when_arm: ($) =>
-      seq($.kw_when, $._expression, $.kw_then, $._expression),
+    fields: ($) =>
+      seq("{", optional(trailingComma(choice($.field, $.element_type))), "}"),
 
-    case_else_arm: ($) => seq($.kw_else, $._expression),
+    field: ($) => seq($._key, $._typed),
 
-    // ===================================================================
-    // Tokens
-    // ===================================================================
-    //
-    // Keywords are promoted to named leaf nodes so highlight queries in
-    // `queries/highlights.scm` can target them directly (tree-sitter
-    // cannot address anonymous regex tokens by their source text). Every
-    // keyword rule wraps `caseKw("...")` — the token-building helper at
-    // the top of this file — so matching stays case-insensitive per
-    // the Cypher spec.
-    //
-    // Bare-keyword rules below are referenced by clauses and expressions
-    // instead of inlining `caseKw` at each use site.
-    kw_match: ($) => caseKw("MATCH"),
-    kw_optional: ($) => caseKw("OPTIONAL"),
-    kw_where: ($) => caseKw("WHERE"),
-    kw_with: ($) => caseKw("WITH"),
-    kw_return: ($) => caseKw("RETURN"),
-    kw_unwind: ($) => caseKw("UNWIND"),
-    kw_create: ($) => caseKw("CREATE"),
-    kw_merge: ($) => caseKw("MERGE"),
-    kw_set: ($) => caseKw("SET"),
-    kw_remove: ($) => caseKw("REMOVE"),
-    kw_delete: ($) => caseKw("DELETE"),
-    kw_detach: ($) => caseKw("DETACH"),
-    kw_call: ($) => caseKw("CALL"),
-    kw_yield: ($) => caseKw("YIELD"),
-    kw_union: ($) => caseKw("UNION"),
-    kw_all: ($) => caseKw("ALL"),
-    kw_any: ($) => caseKw("ANY"),
-    kw_none: ($) => caseKw("NONE"),
-    kw_single: ($) => caseKw("SINGLE"),
-    kw_on: ($) => caseKw("ON"),
-    kw_as: ($) => caseKw("AS"),
-    kw_distinct: ($) => caseKw("DISTINCT"),
-    kw_order: ($) => caseKw("ORDER"),
-    kw_by: ($) => caseKw("BY"),
-    kw_skip: ($) => caseKw("SKIP"),
-    kw_limit: ($) => caseKw("LIMIT"),
-    kw_asc: ($) => caseKw("ASC"),
-    kw_ascending: ($) => caseKw("ASCENDING"),
-    kw_desc: ($) => caseKw("DESC"),
-    kw_descending: ($) => caseKw("DESCENDING"),
-    kw_case: ($) => caseKw("CASE"),
-    kw_when: ($) => caseKw("WHEN"),
-    kw_then: ($) => caseKw("THEN"),
-    kw_else: ($) => caseKw("ELSE"),
-    kw_end: ($) => caseKw("END"),
-    kw_is: ($) => caseKw("IS"),
-    kw_not: ($) => caseKw("NOT"),
-    kw_null: ($) => caseKw("NULL"),
-    kw_and: ($) => caseKw("AND"),
-    kw_or: ($) => caseKw("OR"),
-    kw_xor: ($) => caseKw("XOR"),
-    kw_in: ($) => caseKw("IN"),
-    kw_contains: ($) => caseKw("CONTAINS"),
-    kw_starts: ($) => caseKw("STARTS"),
-    kw_ends: ($) => caseKw("ENDS"),
-    kw_count: ($) => caseKw("COUNT"),
-    kw_exists: ($) => caseKw("EXISTS"),
-    kw_shortest_path: ($) => caseKw("shortestPath"),
-    kw_all_shortest_paths: ($) => caseKw("allShortestPaths"),
-    kw_true: ($) => caseKw("TRUE"),
-    kw_false: ($) => caseKw("FALSE"),
-
-    parameter: ($) => seq("$", choice($.identifier, $.int_literal)),
-
-    int_literal: ($) => /\d+/,
-    float_literal: ($) =>
-      token(choice(/\d+\.\d+([eE][+-]?\d+)?/, /\d+[eE][+-]?\d+/)),
-
-    string_literal: ($) =>
-      token(
-        choice(
-          seq("'", repeat(choice(/[^'\\]/, /\\./)), "'"),
-          seq('"', repeat(choice(/[^"\\]/, /\\./)), '"'),
+    // `NODE TYPE t :A&B => {k INT}`, `(a :A)-[:R {k INT}]->(b)`,
+    // `EDGE r CONNECTING (a TO b)`
+    element_type: ($) =>
+      prec.right(
+        seq(
+          choice(
+            oneOf("NODE VERTEX EDGE RELATIONSHIP DIRECTED UNDIRECTED"),
+            $._endpoint,
+          ),
+          optional($._element_type_parts),
         ),
       ),
 
-    bool_literal: ($) => choice($.kw_true, $.kw_false),
-
-    null_literal: ($) => $.kw_null,
-
-    // Identifier: regular `[A-Za-z_][A-Za-z0-9_]*` OR backtick-escaped.
-    // The `word` rule points at this, so tree-sitter uses it for keyword
-    // extraction.
-    identifier: ($) =>
-      token(
-        choice(
-          /[A-Za-z_][A-Za-z0-9_]*/,
-          seq("`", repeat(choice(/[^`]/, "``")), "`"),
+    _element_type_parts: ($) =>
+      prec.right(
+        repeat1(
+          choice(
+            $._identifier,
+            seq(choice(":", "&", kw("IS")), $._label_name),
+            "=>",
+            $._type_suffix,
+            seq(kw("AS"), $._identifier),
+            $._endpoint,
+            ...["-", "->", "<-", "~"],
+            seq("[", optional($._element_type_parts), "]"),
+          ),
         ),
       ),
 
-    line_comment: ($) => token(seq("//", /[^\n]*/)),
+    _endpoint: ($) => seq("(", optional($._element_type_parts), ")"),
 
-    block_comment: ($) => token(seq("/*", /[^*]*\*+([^/*][^*]*\*+)*/, "/")),
+    // --- Names and literals ----------------------------------------------
+
+    // The keywords that can begin an expression. Elsewhere the lexer returns
+    // an identifier where no keyword fits.
+    _name: ($) =>
+      choice(
+        $.identifier,
+        $.quoted_identifier,
+        names(
+          $,
+          "ANY BINDING CURRENT_SCHEMA EXISTS GRAPH HOME_SCHEMA LET NONE PROPERTY SINGLE TABLE VALUE VARIABLE",
+        ),
+      ),
+
+    // GQL also reads `"…"` as a name.
+    _identifier: ($) =>
+      choice($._name, alias($._double_quoted, $.quoted_identifier)),
+
+    // Reserved words are fine as keys.
+    _key: ($) =>
+      choice(
+        alias($.identifier, $.property_name),
+        alias($.quoted_identifier, $.property_name),
+        alias($._double_quoted, $.property_name),
+      ),
+
+    _literal: ($) =>
+      choice(
+        $.integer,
+        $.float,
+        $.string,
+        $.byte_string,
+        $.temporal,
+        alias(choice(/TRUE/i, /FALSE/i), $.boolean),
+        alias(/NULL/i, $.null),
+      ),
+
+    // `DATE '…'`, `DURATION '…'`
+    temporal: ($) => prec(1, seq(alias($.identifier, $.type_name), $.string)),
+
+    integer: (_) => /\d[\d_]*|0[xob][\da-f_]+/i,
+
+    float: ($) =>
+      choice(
+        /(\d[\d_]*)?\.\d[\d_]*(e[+-]?\d[\d_]*)?[mfd]?/i,
+        /\d[\d_]*\.?(e[+-]?\d[\d_]*[mfd]?|[mfd])/i,
+        $._integer_dot,
+      ),
+
+    // `1.` is a number, but `1..2` is a range and `1.k` a property.
+    _integer_dot: ($) => prec(PREC.postfix + 1, seq($.integer, ".")),
+
+    // After `@` a backslash is an ordinary character.
+    string: ($) =>
+      choice($._double_quoted, /'([^'\\]|\\(.|\n)|'')*'|@'([^']|'')*'/),
+
+    _double_quoted: (_) => /"([^"\\]|\\(.|\n)|"")*"|@"([^"]|"")*"/,
+
+    byte_string: (_) => /x'[\da-f ]*'/i,
+
+    parameter: (_) => token(seq("$", PARAMETER_NAME)),
+
+    substituted_parameter: (_) => token(seq("$$", PARAMETER_NAME)),
+
+    identifier: (_) =>
+      new RegExp(`[${LETTER}_\\u203f\\u2040\\u2054][${LETTER}\\p{N}_]*`, "u"),
+
+    quoted_identifier: (_) => /@?`([^`]|``)*`/,
+
+    // `--` begins a comment in GQL and is an edge in Cypher. Where an edge
+    // can follow, it is a comment only if text other than a node follows on
+    // the line, as in `Lexer::at_cypher_edge`.
+    comment: (_) =>
+      token(
+        choice(
+          /\/\/[^\r\n]*/,
+          /\/\*[^*]*\*+([^/*][^*]*\*+)*\//,
+          /--[^\r\n]*/,
+          prec(2, /--([ \t]+[^({\s]|[^>({\s])[^\r\n]*/),
+        ),
+      ),
   },
 });

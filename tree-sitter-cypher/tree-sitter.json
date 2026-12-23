@@ -7,22 +7,26 @@
       "path": ".",
       "file-types": [
         "cyp",
-        "cypher"
+        "cypher",
+        "gql"
       ],
-      "injection-regex": "^cypher$"
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "injections": "queries/injections.scm",
+      "injection-regex": "^(cypher|gql)$"
     }
   ],
   "metadata": {
     "version": "0.0.1",
     "license": "Apache-2.0 OR MIT",
-    "description": "Tree-sitter grammar for Cypher / GQL, parity-tested against the cyrs Rust parser",
+    "description": "Tree-sitter grammar for openCypher and GQL, parity-tested against the cyrs Rust parser",
     "authors": [
       {
         "name": "cyrs contributors"
       }
     ],
     "links": {
-      "repository": "https://github.com/phallsignup/cyrs"
+      "repository": "https://github.com/phall1/cyrs"
     }
   },
   "bindings": {
