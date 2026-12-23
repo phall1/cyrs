@@ -1,18 +1,18 @@
 //! Catalog statements, object references and types.
 
-use cyrs_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+use cyrs_syntax::{Element, Node, SyntaxKind as K, TextRange, Token};
 use smol_str::SmolStr;
 
 use super::Cx;
 use super::expr::missing;
 use crate::cst::{
-    child, children, exprs, has, integer, is_name, name_text, names, param_text, tokens,
+    child, children, exprs, has, integer, is_name, name_of, names, param_text, tokens,
 };
 use crate::model::*;
 use crate::types::*;
 
 impl Cx {
-    pub(super) fn catalog(&mut self, node: &SyntaxNode) -> Option<Catalog> {
+    pub(super) fn catalog(&mut self, node: &Node<'_>) -> Option<Catalog> {
         let name = child(node, K::GRAPH_NAME)
             .map(|n| catalog_path(&n))
             .unwrap_or_default();
@@ -77,7 +77,7 @@ impl Cx {
         })
     }
 
-    fn graph_type_ref(&mut self, node: &SyntaxNode) -> GraphTypeSource {
+    fn graph_type_ref(&mut self, node: &Node<'_>) -> GraphTypeSource {
         if let Some(body) = child(node, K::INLINE_GRAPH_TYPE) {
             GraphTypeSource::Inline(self.graph_type(&body))
         } else if let Some(path) = child(node, K::CATALOG_REF) {
@@ -87,7 +87,7 @@ impl Cx {
         }
     }
 
-    fn graph_type_source(&mut self, node: &SyntaxNode) -> GraphTypeSource {
+    fn graph_type_source(&mut self, node: &Node<'_>) -> GraphTypeSource {
         let Some(source) = child(node, K::GRAPH_SOURCE) else {
             return GraphTypeSource::Any;
         };
@@ -107,7 +107,7 @@ impl Cx {
 
     // --- References -------------------------------------------------------------
 
-    pub(super) fn object_child(&mut self, node: &SyntaxNode) -> ObjectRef {
+    pub(super) fn object_child(&mut self, node: &Node<'_>) -> ObjectRef {
         let mut candidates = child(node, K::CATALOG_REF).into_iter().chain(exprs(node));
         match candidates.next() {
             Some(object) => self.object(&object),
@@ -116,7 +116,7 @@ impl Cx {
     }
 
     /// A path, unless its first name is a variable.
-    pub(super) fn object(&mut self, node: &SyntaxNode) -> ObjectRef {
+    pub(super) fn object(&mut self, node: &Node<'_>) -> ObjectRef {
         if node.kind() != K::CATALOG_REF {
             let value = self.expr(node);
             if matches!(value.kind, ExprKind::Literal(_)) {
@@ -155,12 +155,12 @@ impl Cx {
     // --- Types ---------------------------------------------------------------------
 
     /// The first type below a node.
-    pub(super) fn type_child(&mut self, node: &SyntaxNode) -> Option<TypeRef> {
+    pub(super) fn type_child(&mut self, node: &Node<'_>) -> Option<TypeRef> {
         let ty = node.children().find(|n| is_type(n.kind()))?;
         Some(self.ty(&ty))
     }
 
-    fn ty(&mut self, node: &SyntaxNode) -> TypeRef {
+    fn ty(&mut self, node: &Node<'_>) -> TypeRef {
         let words: Vec<_> = tokens(node).collect();
         let not_null = words
             .windows(2)
@@ -212,13 +212,13 @@ impl Cx {
         TypeRef { kind, not_null }
     }
 
-    fn fields(&mut self, node: &SyntaxNode) -> Vec<Field> {
+    fn fields(&mut self, node: &Node<'_>) -> Vec<Field> {
         let mut fields: Vec<Field> = Vec::new();
         for declaration in children(node, K::PROPERTY_TYPE_DECL) {
             let Some(key) = names(&declaration).next() else {
                 continue;
             };
-            let name = name_text(&key);
+            let name = name_of(&key);
             if fields.iter().any(|f| f.name == name) {
                 self.error(
                     HirErrorKind::DuplicateColumn(name.clone()),
@@ -234,7 +234,7 @@ impl Cx {
         fields
     }
 
-    fn graph_type(&mut self, node: &SyntaxNode) -> GraphType {
+    fn graph_type(&mut self, node: &Node<'_>) -> GraphType {
         let mut out = GraphType::default();
         for element in node.children() {
             match element.kind() {
@@ -252,14 +252,14 @@ impl Cx {
 
     /// A bare endpoint `(a)` names a node type of the same graph type,
     /// which may come later.
-    fn check_endpoints(&mut self, edge: &EdgeType, body: &SyntaxNode, at: TextRange) {
+    fn check_endpoints(&mut self, edge: &EdgeType, body: &Node<'_>, at: TextRange) {
         let declared: Vec<NodeType> = body
             .children()
             .filter(|n| matches!(n.kind(), K::NODE_TYPE | K::GRAPH_TYPE_ELEMENT))
             .map(|n| NodeType {
                 name: child(&n, K::NAME)
                     .and_then(|n| names(&n).next())
-                    .map(|t| name_text(&t)),
+                    .map(|t| name_of(&t)),
                 alias: node_alias(&n),
                 shape: ElementShape::default(),
             })
@@ -276,23 +276,24 @@ impl Cx {
         }
     }
 
-    fn node_type(&mut self, node: &SyntaxNode) -> NodeType {
-        let name = child(node, K::NAME).filter(|n| !follows_as(n));
+    fn node_type(&mut self, node: &Node<'_>) -> NodeType {
+        let name = child(node, K::NAME)
+            .filter(|n| after_as(node).is_none_or(|alias| alias.text_range() != n.text_range()));
         NodeType {
-            name: name.and_then(|n| names(&n).next()).map(|t| name_text(&t)),
+            name: name.and_then(|n| names(&n).next()).map(|t| name_of(&t)),
             alias: node_alias(node),
             shape: self.shape(node),
         }
     }
 
-    fn edge_type(&mut self, node: &SyntaxNode) -> EdgeType {
+    fn edge_type(&mut self, node: &Node<'_>) -> EdgeType {
         let name = child(node, K::NAME).and_then(|n| names(&n).next());
         let pair = child(node, K::ENDPOINT_PAIR);
         let connector = pair.as_ref().unwrap_or(node);
         let mut ends = match &pair {
             Some(pair) => children(pair, K::NAME)
                 .map(|n| NodeType {
-                    alias: names(&n).next().map(|t| name_text(&t)),
+                    alias: names(&n).next().map(|t| name_of(&t)),
                     ..NodeType::default()
                 })
                 .collect::<Vec<_>>(),
@@ -317,14 +318,14 @@ impl Cx {
             self.error(HirErrorKind::Invalid(message), node.text_range());
         }
         EdgeType {
-            name: name.map(|t| name_text(&t)),
+            name: name.map(|t| name_of(&t)),
             shape: self.shape(node),
             directed: directed && !has(node, K::UNDIRECTED_KW),
             endpoints: ends.next().zip(ends.next()),
         }
     }
 
-    fn shape(&mut self, node: &SyntaxNode) -> ElementShape {
+    fn shape(&mut self, node: &Node<'_>) -> ElementShape {
         let mut shape = ElementShape::default();
         let Some(filler) = child(node, K::TYPE_FILLER) else {
             return shape;
@@ -348,25 +349,23 @@ impl Cx {
 }
 
 /// `(alias …)` or `… AS alias`
-fn node_alias(node: &SyntaxNode) -> Option<SmolStr> {
-    let after_as = children(node, K::NAME).find(follows_as);
-    let token = match after_as {
+fn node_alias(node: &Node<'_>) -> Option<SmolStr> {
+    let token = match after_as(node) {
         Some(name) => names(&name).next(),
         None => tokens(node)
             .skip_while(|t| t.kind() != K::L_PAREN)
             .nth(1)
             .filter(|t| is_name(t.kind())),
     };
-    token.map(|t| name_text(&t))
+    token.map(|t| name_of(&t))
 }
 
-fn follows_as(name: &SyntaxNode) -> bool {
-    std::iter::successors(
-        name.prev_sibling_or_token(),
-        SyntaxElement::prev_sibling_or_token,
-    )
-    .find(|e| !e.kind().is_trivia())
-    .is_some_and(|e| e.kind() == K::AS_KW)
+/// The name after `AS`.
+fn after_as<'t>(node: &Node<'t>) -> Option<Node<'t>> {
+    let is = |e: &Element<'_>, test: fn(K) -> bool| e.as_token().is_some_and(|t| test(t.kind()));
+    let mut elements = node.elements().filter(|e| !is(e, K::is_trivia));
+    elements.find(|e| is(e, |kind| kind == K::AS_KW))?;
+    elements.next()?.into_node().filter(|n| n.kind() == K::NAME)
 }
 
 fn is_type(kind: K) -> bool {
@@ -491,7 +490,7 @@ fn integer_type(name: &str, precision: Option<u32>) -> Option<TypeKind> {
 }
 
 /// Read a path (GQL §17). See the parser's `reference_path` for its shape.
-pub(super) fn catalog_path(node: &SyntaxNode) -> CatalogPath {
+pub(super) fn catalog_path(node: &Node<'_>) -> CatalogPath {
     if let Some(inner) = child(node, K::CATALOG_REF) {
         return catalog_path(&inner);
     }
@@ -504,7 +503,7 @@ pub(super) fn catalog_path(node: &SyntaxNode) -> CatalogPath {
             K::DOT_DOT => Some(PathRoot::Up(u32::try_from(ups).unwrap_or(u32::MAX))),
             K::DOT | K::CURRENT_SCHEMA_KW => Some(PathRoot::CurrentSchema),
             K::HOME_SCHEMA_KW => Some(PathRoot::HomeSchema),
-            K::SUBST_PARAM => Some(PathRoot::Parameter(param_text(first))),
+            K::SUBST_PARAM => Some(PathRoot::Parameter(param_text(first.text()))),
             K::HOME_GRAPH_KW | K::HOME_PROPERTY_GRAPH_KW => Some(PathRoot::HomeGraph),
             K::CURRENT_GRAPH_KW | K::CURRENT_PROPERTY_GRAPH_KW => Some(PathRoot::CurrentGraph),
             _ => None,
@@ -523,10 +522,10 @@ pub(super) fn catalog_path(node: &SyntaxNode) -> CatalogPath {
     }
     out.name = words
         .filter(|t| is_name(t.kind()))
-        .map(|t| name_text(&t))
+        .map(|t| name_of(&t))
         .collect();
     if let Some(segments) = segments {
-        out.directories = names(&segments).map(|t| name_text(&t)).collect();
+        out.directories = names(&segments).map(|t| name_of(&t)).collect();
         if out.name.is_empty() {
             out.name.extend(out.directories.pop());
         }
@@ -534,7 +533,7 @@ pub(super) fn catalog_path(node: &SyntaxNode) -> CatalogPath {
     out
 }
 
-fn type_of_words(node: &SyntaxNode, words: &[SyntaxToken]) -> TypeKind {
+fn type_of_words(node: &Node<'_>, words: &[Token<'_>]) -> TypeKind {
     let numbers: Vec<u32> = words
         .iter()
         .filter(|t| t.kind() == K::INT_LITERAL)
@@ -559,7 +558,7 @@ fn type_of_words(node: &SyntaxNode, words: &[SyntaxToken]) -> TypeKind {
         return TypeKind::Duration(unit);
     }
     named_type(name, &numbers).unwrap_or_else(|| {
-        let text = words.first().map(name_text).unwrap_or_default();
+        let text = words.first().map(name_of).unwrap_or_default();
         TypeKind::Unknown(text)
     })
 }

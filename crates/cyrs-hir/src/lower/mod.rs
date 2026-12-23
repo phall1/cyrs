@@ -15,10 +15,10 @@ mod project;
 
 use std::collections::{HashMap, HashSet};
 
-use cyrs_syntax::{Parse, SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+use cyrs_syntax::{Node, Parse, SyntaxKind as K, TextRange, Token};
 use smol_str::SmolStr;
 
-use crate::cst::{child, children, has, name_text, names};
+use crate::cst::{child, children, has, name_of, names};
 use crate::model::*;
 
 /// Lower a parsed file. The dialect decides how `a OR b XOR c` is grouped,
@@ -31,7 +31,7 @@ pub fn lower(parse: &Parse, dialect: DialectMode) -> Program {
         ..Cx::default()
     };
     cx.out.incomplete = !parse.errors().is_empty();
-    for node in parse.syntax().children() {
+    for node in parse.root().children() {
         if let Some(kind) = cx.item(&node) {
             cx.out.items.push(Item {
                 kind,
@@ -64,6 +64,8 @@ enum Aggregation {
 /// Names in scope: the last to come in, which leads to the others.
 type Env = Option<BindingId>;
 
+// Each of these is true or not whatever the others are.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 struct Cx {
     out: Program,
@@ -83,6 +85,8 @@ struct Cx {
     /// The current query is part of an expression.
     read_only: bool,
     aggregation: Aggregation,
+    /// The next expression is a `WHERE` condition or an operand of one.
+    is_condition: bool,
     /// Variables of one repetition, and what they are outside.
     exported: HashMap<VarId, VarId>,
 }
@@ -148,11 +152,8 @@ impl Cx {
 
     /// Bring a new variable into scope. The name must be free unless
     /// `may_shadow`.
-    fn bind(&mut self, name: &SyntaxNode, kind: VarKind, may_shadow: bool) -> VarId {
-        let text = names(name)
-            .next()
-            .map(|t| name_text(&t))
-            .unwrap_or_default();
+    fn bind(&mut self, name: &Node<'_>, kind: VarKind, may_shadow: bool) -> VarId {
+        let text = names(name).next().map(|t| name_of(&t)).unwrap_or_default();
         self.bind_text(text, kind, name.text_range(), may_shadow)
     }
 
@@ -177,7 +178,7 @@ impl Cx {
         var
     }
 
-    fn bind_child(&mut self, node: &SyntaxNode, kind: VarKind, may_shadow: bool) -> VarId {
+    fn bind_child(&mut self, node: &Node<'_>, kind: VarKind, may_shadow: bool) -> VarId {
         match child(node, K::NAME) {
             Some(name) => self.bind(&name, kind, may_shadow),
             None => self.anonymous(kind, node.text_range()),
@@ -193,7 +194,7 @@ impl Cx {
     }
 
     /// The current names, for what is typed in `node` or after it.
-    fn open_scope(&mut self, node: &SyntaxNode) {
+    fn open_scope(&mut self, node: &Node<'_>) {
         let span = node.text_range();
         let after = self.trivia.partition_point(|t| t.end() <= span.end());
         let after = self.trivia.get(after);
@@ -202,7 +203,7 @@ impl Cx {
     }
 
     /// Run `f` and forget the names it brought into scope.
-    fn scoped<T>(&mut self, node: &SyntaxNode, f: impl FnOnce(&mut Self) -> T) -> T {
+    fn scoped<T>(&mut self, node: &Node<'_>, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = self.env;
         let out = f(self);
         self.scope(node.text_range());
@@ -217,7 +218,7 @@ impl Cx {
         out
     }
 
-    fn item(&mut self, node: &SyntaxNode) -> Option<ItemKind> {
+    fn item(&mut self, node: &Node<'_>) -> Option<ItemKind> {
         Some(match node.kind() {
             K::STATEMENT => ItemKind::Query(Box::new(self.query(node))),
             K::SESSION_SET_STMT => ItemKind::Session(self.session_set(node)?),
@@ -232,7 +233,7 @@ impl Cx {
         })
     }
 
-    fn access_mode(&mut self, node: &SyntaxNode) -> Option<bool> {
+    fn access_mode(&mut self, node: &Node<'_>) -> Option<bool> {
         let (write, only) = (has(node, K::WRITE_KW), has(node, K::ONLY_KW));
         if write && only {
             self.error(
@@ -243,7 +244,7 @@ impl Cx {
         (write || only).then_some(write)
     }
 
-    fn session_set(&mut self, node: &SyntaxNode) -> Option<Session> {
+    fn session_set(&mut self, node: &Node<'_>) -> Option<Session> {
         let variant = node.children().next()?;
         let parameter = crate::cst::tokens(&variant).find(|t| t.kind() == K::PARAM);
         if let Some(parameter) = parameter {
@@ -253,7 +254,7 @@ impl Cx {
                 _ => VarKind::Value,
             };
             return Some(Session::SetParameter {
-                name: crate::cst::param_text(&parameter),
+                name: crate::cst::param_text(parameter.text()),
                 kind,
                 if_not_exists: has(&variant, K::EXISTS_KW),
                 ty: self.type_child(&variant),
@@ -265,7 +266,7 @@ impl Cx {
             K::SESSION_SET_GRAPH_VARIANT => Session::SetGraph(self.object_child(&variant)),
             K::SESSION_SET_TIME_ZONE_VARIANT => {
                 let zone = names(&variant).find(|t| t.kind() == K::STRING_LITERAL)?;
-                Session::SetTimeZone(name_text(&zone))
+                Session::SetTimeZone(name_of(&zone))
             }
             _ => return None,
         })
@@ -275,7 +276,7 @@ impl Cx {
 
     /// A procedure body. Names it introduces do not escape, except through
     /// its columns.
-    fn query(&mut self, node: &SyntaxNode) -> Query {
+    fn query(&mut self, node: &Node<'_>) -> Query {
         let saved = (self.env, self.outer);
         let at_schema = child(node, K::AT_SCHEMA_CLAUSE).map(|n| self.object_child(&n));
         let definitions = children(node, K::BINDING_DEF)
@@ -304,7 +305,7 @@ impl Cx {
         }
     }
 
-    fn definition(&mut self, node: &SyntaxNode) -> Definition {
+    fn definition(&mut self, node: &Node<'_>) -> Definition {
         let kind = if has(node, K::GRAPH_KW) {
             VarKind::Graph
         } else if has(node, K::TABLE_KW) {
@@ -318,7 +319,7 @@ impl Cx {
         Definition { var, ty, value }
     }
 
-    fn initializer(&mut self, node: &SyntaxNode, is_value: bool) -> Initializer {
+    fn initializer(&mut self, node: &Node<'_>, is_value: bool) -> Initializer {
         if let Some(block) = child(node, K::PROCEDURE_BLOCK) {
             Initializer::Query(Box::new(self.block(&block)))
         } else if is_value {
@@ -329,7 +330,7 @@ impl Cx {
     }
 
     /// `'{' statement '}'`
-    fn block(&mut self, node: &SyntaxNode) -> Query {
+    fn block(&mut self, node: &Node<'_>) -> Query {
         match child(node, K::STATEMENT) {
             Some(statement) => self.query(&statement),
             None => Query {
@@ -342,7 +343,7 @@ impl Cx {
     }
 
     /// Rename columns of the previous statement.
-    fn yield_columns(&mut self, node: &SyntaxNode, previous: &[Column]) -> Vec<YieldItem> {
+    fn yield_columns(&mut self, node: &Node<'_>, previous: &[Column]) -> Vec<YieldItem> {
         if has(node, K::STAR) {
             let columns = previous.iter().cloned();
             return columns
@@ -359,7 +360,7 @@ impl Cx {
         let items = children(node, K::YIELD_ITEM);
         items
             .map(|item| {
-                let name = names(&item).next().map(|t| name_text(&t));
+                let name = names(&item).next().map(|t| name_of(&t));
                 let name = name.unwrap_or_default();
                 let source = previous.iter().find(|c| c.name == name);
                 let kind = source.map_or(VarKind::Value, |c| self.out.var(c.var).kind);
@@ -372,16 +373,13 @@ impl Cx {
     }
 
     /// `name [AS alias]`; binds the alias.
-    fn yield_item(&mut self, item: &SyntaxNode, kind: VarKind) -> YieldItem {
-        let source = names(item)
-            .next()
-            .map(|t| name_text(&t))
-            .unwrap_or_default();
+    fn yield_item(&mut self, item: &Node<'_>, kind: VarKind) -> YieldItem {
+        let source = names(item).next().map(|t| name_of(&t)).unwrap_or_default();
         let bound = names(item).last();
         let at = bound
             .as_ref()
-            .map_or_else(|| item.text_range(), SyntaxToken::text_range);
-        let name = bound.map(|t| name_text(&t)).unwrap_or_default();
+            .map_or_else(|| item.text_range(), Token::text_range);
+        let name = bound.map(|t| name_of(&t)).unwrap_or_default();
         YieldItem {
             name: source,
             var: self.bind_text(name, kind, at, false),
@@ -389,7 +387,7 @@ impl Cx {
         }
     }
 
-    fn query_part(&mut self, node: &SyntaxNode, yields: Option<Vec<YieldItem>>) -> QueryPart {
+    fn query_part(&mut self, node: &Node<'_>, yields: Option<Vec<YieldItem>>) -> QueryPart {
         let base = self.env;
         let first = self.linear_query(node);
         let mut rest = Vec::new();
@@ -446,14 +444,14 @@ impl Cx {
             .collect()
     }
 
-    fn linear_query(&mut self, node: &SyntaxNode) -> LinearQuery {
+    fn linear_query(&mut self, node: &Node<'_>) -> LinearQuery {
         let mut query = LinearQuery {
             clauses: Vec::new(),
             columns: Vec::new(),
             span: node.text_range(),
         };
         let mut finished = false;
-        for clause in node.children().by_kind(is_clause) {
+        for clause in node.children().filter(|n| is_clause(n.kind())) {
             if finished {
                 self.error(
                     HirErrorKind::Misplaced("no clause can follow the result of a query"),
@@ -505,7 +503,7 @@ fn concludes(clause: &Clause) -> bool {
     }
 }
 
-fn set_operator(node: &SyntaxNode) -> SetOp {
+fn set_operator(node: &Node<'_>) -> SetOp {
     let all = has(node, K::ALL_KW);
     if has(node, K::EXCEPT_KW) {
         SetOp::Except { all }
@@ -518,14 +516,14 @@ fn set_operator(node: &SyntaxNode) -> SetOp {
     }
 }
 
-fn session_reset(node: &SyntaxNode) -> SessionReset {
+fn session_reset(node: &Node<'_>) -> SessionReset {
     let target = crate::cst::tokens(node).skip(2).find_map(|t| {
         Some(match t.kind() {
             K::PARAMETERS_KW => SessionReset::Parameters,
             K::SCHEMA_KW => SessionReset::Schema,
             K::GRAPH_KW => SessionReset::Graph,
             K::TIME_KW => SessionReset::TimeZone,
-            K::PARAM => SessionReset::Parameter(crate::cst::param_text(&t)),
+            K::PARAM => SessionReset::Parameter(crate::cst::param_text(t.text())),
             _ => return None,
         })
     });

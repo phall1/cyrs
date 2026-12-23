@@ -2,27 +2,23 @@
 
 use std::collections::HashSet;
 
-use cyrs_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
+use cyrs_syntax::{Node, SyntaxKind as K, TextRange};
 use smol_str::SmolStr;
 
 use super::{Aggregation, Cx};
-use crate::cst::{child, children, exprs, has, name_text, names, tokens};
+use crate::cst::{child, children, exprs, has, name_of, names, tokens};
 use crate::model::*;
 use crate::visit::{any_expr, for_each_child};
 
 impl Cx {
-    pub(super) fn projection(
-        &mut self,
-        node: &SyntaxNode,
-        columns: &mut Vec<Column>,
-    ) -> Projection {
+    pub(super) fn projection(&mut self, node: &Node<'_>, columns: &mut Vec<Column>) -> Projection {
         let kind = match node.kind() {
             K::WITH_CLAUSE => ProjectionKind::With,
             K::SELECT_CLAUSE => ProjectionKind::Select,
             _ => ProjectionKind::Return,
         };
         let distinct = has(node, K::DISTINCT_KW);
-        let body = child(node, K::RETURN_BODY).unwrap_or_else(|| node.clone());
+        let body = child(node, K::RETURN_BODY).unwrap_or(*node);
         let mut star = None;
         let items = child(&body, K::RETURN_ITEMS);
         let excluded = child(&body, K::RETURN_EXCLUDE);
@@ -72,7 +68,7 @@ impl Cx {
             } else {
                 Aggregation::No
             };
-            self.with_aggregation(mode, |cx| cx.expr_child(&clause))
+            self.with_aggregation(mode, |cx| cx.conditional(true, |cx| cx.expr_child(&clause)))
         });
         // An `ORDER BY` may introduce an aggregate only next to another.
         projection.page = self.with_aggregation(Aggregation::Yes, |cx| cx.page(&body));
@@ -93,7 +89,7 @@ impl Cx {
     }
 
     /// The `WHERE` of a `WITH` applies last, so it comes last.
-    fn check_where_position(&mut self, body: &SyntaxNode, kind: ProjectionKind) {
+    fn check_where_position(&mut self, body: &Node<'_>, kind: ProjectionKind) {
         let last = body.children().last().map(|n| n.text_range());
         for clause in children(body, K::WHERE_CLAUSE) {
             if kind == ProjectionKind::With && last != Some(clause.text_range()) {
@@ -103,7 +99,7 @@ impl Cx {
         }
     }
 
-    fn projection_item(&mut self, item: &SyntaxNode, kind: ProjectionKind) -> ProjectionItem {
+    fn projection_item(&mut self, item: &Node<'_>, kind: ProjectionKind) -> ProjectionItem {
         let expr = self.expr_child(item);
         let alias = has(item, K::AS_KW).then(|| names(item).last()).flatten();
         let passed_through = match expr.kind {
@@ -111,13 +107,13 @@ impl Cx {
             _ => None,
         };
         let name = match (&alias, &passed_through) {
-            (Some(alias), _) => name_text(alias),
+            (Some(alias), _) => name_of(alias),
             (None, Some((name, _))) => name.clone(),
             (None, None) => {
                 if kind == ProjectionKind::With {
                     self.error(HirErrorKind::MissingAlias, expr.span);
                 }
-                SmolStr::new(item.text().to_string().trim())
+                SmolStr::new(item.text().trim())
             }
         };
         let at = alias.map_or(expr.span, |t| t.text_range());
@@ -147,7 +143,7 @@ impl Cx {
     /// Replace `*` by the visible variables of this query.
     fn expand_star(
         &mut self,
-        item: &SyntaxNode,
+        item: &Node<'_>,
         kind: ProjectionKind,
         out: &mut Vec<ProjectionItem>,
     ) {
@@ -176,13 +172,13 @@ impl Cx {
     fn exclude(
         &mut self,
         mut items: Vec<ProjectionItem>,
-        clause: Option<&SyntaxNode>,
+        clause: Option<&Node<'_>>,
     ) -> Vec<ProjectionItem> {
         for name in clause.iter().flat_map(|c| children(c, K::NAME)) {
             let Some(token) = names(&name).next() else {
                 continue;
             };
-            let text = name_text(&token);
+            let text = name_of(&token);
             let position = items.iter().position(|item| item.name == text);
             match position {
                 Some(i) => {
@@ -207,7 +203,7 @@ impl Cx {
         }
     }
 
-    pub(super) fn page(&mut self, node: &SyntaxNode) -> Page {
+    pub(super) fn page(&mut self, node: &Node<'_>) -> Page {
         let mut page = Page::default();
         for item in child(node, K::ORDER_BY)
             .iter()
@@ -229,7 +225,7 @@ impl Cx {
     }
 
     /// `SKIP` and `LIMIT` are evaluated once, before any row.
-    fn row_count(&mut self, node: &SyntaxNode, clause: &'static str) -> Expr {
+    fn row_count(&mut self, node: &Node<'_>, clause: &'static str) -> Expr {
         let count = self.with_aggregation(Aggregation::No, |cx| cx.expr_child(node));
         if any_expr(&count, &mut |e| matches!(e.kind, ExprKind::Var(_))) {
             self.error(HirErrorKind::NotConstant(clause), count.span);
@@ -241,10 +237,10 @@ impl Cx {
 
     /// A grouping key: an expression over the input, or the name of a column
     /// that is one (`RETURN n.city AS city, count(*) GROUP BY city`).
-    fn grouping_key(&mut self, node: &SyntaxNode, items: &[ProjectionItem]) -> Expr {
+    fn grouping_key(&mut self, node: &Node<'_>, items: &[ProjectionItem]) -> Expr {
         let name = names(node).next().filter(|_| node.kind() == K::VAR_EXPR);
         let name = name
-            .map(|t| name_text(&t))
+            .map(|t| name_of(&t))
             .filter(|name| self.lookup(name).is_none());
         let is_column =
             |i: &&ProjectionItem| Some(&i.name) == name.as_ref() && !has_aggregate(&i.expr);

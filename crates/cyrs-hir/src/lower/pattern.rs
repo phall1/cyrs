@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use cyrs_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+use cyrs_syntax::{Node, SyntaxKind as K, TextRange, Token};
 use smol_str::SmolStr;
 
 use super::expr::missing;
 use super::{Cx, Env};
 use crate::cst::{
-    child, children, entries, has, integer, is_name, name_text, names, param_text, tokens,
+    child, children, entries, has, integer, is_name, name_of, names, param_text, tokens,
 };
 use crate::model::*;
 
@@ -61,7 +61,7 @@ impl Cx {
     }
 
     /// The pattern of a `MATCH`, `EXISTS` or comprehension.
-    pub(super) fn graph_pattern(&mut self, node: &SyntaxNode) -> GraphPattern {
+    pub(super) fn graph_pattern(&mut self, node: &Node<'_>) -> GraphPattern {
         let mode = child(node, K::PATH_MODE).map(|mode| {
             if has(&mode, K::REPEATABLE_KW) {
                 MatchMode::RepeatableElements
@@ -106,13 +106,13 @@ impl Cx {
     }
 
     /// `MATCH … YIELD a, b`: hide what the pattern bound, except these.
-    fn pattern_yield(&mut self, node: &SyntaxNode, before: Env) -> Vec<VarId> {
+    fn pattern_yield(&mut self, node: &Node<'_>, before: Env) -> Vec<VarId> {
         let mut kept = Vec::new();
         for item in children(node, K::YIELD_ITEM) {
             let Some(token) = names(&item).next() else {
                 continue;
             };
-            let name = name_text(&token);
+            let name = name_of(&token);
             match self.lookup(&name) {
                 Some(var) => {
                     self.reference(var, token.text_range(), false);
@@ -129,7 +129,7 @@ impl Cx {
 
     /// Bring the element variables of a path into scope ahead of lowering,
     /// except those in groups, which only exist per repetition.
-    fn declare(&mut self, node: &SyntaxNode) {
+    fn declare(&mut self, node: &Node<'_>) {
         for n in node.children() {
             match n.kind() {
                 K::PATTERN_PART
@@ -152,12 +152,9 @@ impl Cx {
         }
     }
 
-    fn declare_element(&mut self, name: Option<SyntaxNode>, kind: VarKind) {
+    fn declare_element(&mut self, name: Option<Node<'_>>, kind: VarKind) {
         let Some(name) = name else { return };
-        let text = names(&name)
-            .next()
-            .map(|t| name_text(&t))
-            .unwrap_or_default();
+        let text = names(&name).next().map(|t| name_of(&t)).unwrap_or_default();
         if self.lookup(&text).is_some() {
             return;
         }
@@ -170,15 +167,12 @@ impl Cx {
 
     /// The variable of a pattern element: a new one, or a visible one of a
     /// compatible kind.
-    fn element_var(&mut self, name: Option<SyntaxNode>, kind: VarKind, at: TextRange) -> VarId {
+    fn element_var(&mut self, name: Option<Node<'_>>, kind: VarKind, at: TextRange) -> VarId {
         let Some(name) = name else {
             return self.anonymous(kind, at);
         };
         let at = name.text_range();
-        let text = names(&name)
-            .next()
-            .map(|t| name_text(&t))
-            .unwrap_or_default();
+        let text = names(&name).next().map(|t| name_of(&t)).unwrap_or_default();
         let Some(var) = self.lookup(&text) else {
             return self.bind_text(text, kind, at, false);
         };
@@ -217,7 +211,7 @@ impl Cx {
 
     // --- Paths -------------------------------------------------------------
 
-    pub(super) fn path_pattern(&mut self, node: &SyntaxNode) -> PathPattern {
+    pub(super) fn path_pattern(&mut self, node: &Node<'_>) -> PathPattern {
         let named = child(node, K::NAMED_PATTERN_PART);
         let holder = named.as_ref().unwrap_or(node);
         let mut prefix = child(holder, K::PATH_SELECTOR)
@@ -249,7 +243,7 @@ impl Cx {
         }
     }
 
-    fn check_shortest_path(&mut self, node: &SyntaxNode) {
+    fn check_shortest_path(&mut self, node: &Node<'_>) {
         let nodes = children(node, K::NODE_PATTERN).count();
         let edges = children(node, K::REL_PATTERN).count();
         if (nodes, edges) != (2, 1) {
@@ -261,7 +255,7 @@ impl Cx {
     }
 
     /// The path in a `PATTERN_PART`: elements, or alternatives.
-    fn path_child(&mut self, node: &SyntaxNode) -> PathTerm {
+    fn path_child(&mut self, node: &Node<'_>) -> PathTerm {
         let Some(alternation) = child(node, K::PATH_ALTERNATION) else {
             return self.path_term(node);
         };
@@ -278,7 +272,7 @@ impl Cx {
         builder.finish(self, at)
     }
 
-    fn path_term(&mut self, node: &SyntaxNode) -> PathTerm {
+    fn path_term(&mut self, node: &Node<'_>) -> PathTerm {
         let mut builder = TermBuilder::default();
         for element in node.children() {
             let at = element.text_range();
@@ -337,7 +331,7 @@ impl Cx {
     }
 
     /// `(p = mode path WHERE …) quantifier?`
-    fn paren_path(&mut self, node: &SyntaxNode) -> PathStep {
+    fn paren_path(&mut self, node: &Node<'_>) -> PathStep {
         let range = child(node, K::REL_LENGTH).map(|r| self.quantifier(&r));
         let prefix = child(node, K::PATH_SELECTOR).map(|m| path_prefix(&m));
         let prefix = prefix.unwrap_or_default();
@@ -369,10 +363,10 @@ impl Cx {
     }
 
     /// `*`, `+`, `?`, `{n}`, `{n,m}` (GQL §16.11).
-    fn quantifier(&mut self, node: &SyntaxNode) -> (Quantifier, Degree) {
+    fn quantifier(&mut self, node: &Node<'_>) -> (Quantifier, Degree) {
         let tokens: Vec<_> = tokens(node).collect();
         let range = |min, max| (Quantifier { min, max }, Degree::Group);
-        match tokens.first().map(SyntaxToken::kind) {
+        match tokens.first().map(Token::kind) {
             Some(K::PLUS) => range(1, None),
             Some(K::QUESTION) => (
                 Quantifier {
@@ -431,7 +425,7 @@ impl Cx {
 
     // --- Elements --------------------------------------------------------------
 
-    fn node_pattern(&mut self, node: &SyntaxNode) -> NodePattern {
+    fn node_pattern(&mut self, node: &Node<'_>) -> NodePattern {
         let at = node.text_range();
         NodePattern {
             var: self.element_var(child(node, K::NAME), VarKind::Node, at),
@@ -442,7 +436,7 @@ impl Cx {
         }
     }
 
-    fn edge_pattern(&mut self, node: &SyntaxNode, name: Option<SyntaxNode>) -> EdgePattern {
+    fn edge_pattern(&mut self, node: &Node<'_>, name: Option<Node<'_>>) -> EdgePattern {
         let at = node.text_range();
         let detail = child(node, K::REL_DETAIL);
         let var = self.element_var(name, VarKind::Edge, at);
@@ -463,7 +457,7 @@ impl Cx {
     }
 
     /// An edge, repeated if it has `*1..2` inside or `{1,2}` after it.
-    fn edge_step(&mut self, node: &SyntaxNode) -> PathStep {
+    fn edge_step(&mut self, node: &Node<'_>) -> PathStep {
         let detail = child(node, K::REL_DETAIL);
         let name = detail.as_ref().and_then(|d| child(d, K::NAME));
         if let Some(hops) = detail.and_then(|d| child(&d, K::REL_LENGTH)) {
@@ -489,17 +483,14 @@ impl Cx {
     /// Cypher's `-[r*1..2]->`: `r` is a list, new or already bound.
     fn variable_length(
         &mut self,
-        node: &SyntaxNode,
-        name: Option<SyntaxNode>,
+        node: &Node<'_>,
+        name: Option<Node<'_>>,
         quantifier: Quantifier,
     ) -> PathStep {
         let edge = self.edge_pattern(node, None);
         let mut exports = Vec::new();
         if let Some(name) = name {
-            let text = names(&name)
-                .next()
-                .map(|t| name_text(&t))
-                .unwrap_or_default();
+            let text = names(&name).next().map(|t| name_of(&t)).unwrap_or_default();
             let bound = self.lookup(&text).filter(|&var| {
                 let found = self.out.var(var);
                 found.degree == Degree::List || found.kind == VarKind::Value
@@ -526,14 +517,14 @@ impl Cx {
         }))
     }
 
-    fn properties(&mut self, node: &SyntaxNode) -> Vec<(SmolStr, Expr)> {
+    fn properties(&mut self, node: &Node<'_>) -> Vec<(SmolStr, Expr)> {
         match child(node, K::PROPERTY_MAP) {
             Some(map) => self.map_entries(&map),
             None => Vec::new(),
         }
     }
 
-    pub(super) fn map_entries(&mut self, node: &SyntaxNode) -> Vec<(SmolStr, Expr)> {
+    pub(super) fn map_entries(&mut self, node: &Node<'_>) -> Vec<(SmolStr, Expr)> {
         entries(node)
             .into_iter()
             .map(|(key, value)| {
@@ -541,7 +532,7 @@ impl Cx {
                     Some(value) => self.expr(&value),
                     None => missing(node),
                 };
-                (name_text(&key), value)
+                (name_of(&key), value)
             })
             .collect()
     }
@@ -549,7 +540,7 @@ impl Cx {
     // --- Simplified paths ----------------------------------------------------------
 
     /// `-/ a b | c /->`: labels stand for edges in the given direction.
-    fn simplified(&mut self, node: &SyntaxNode, direction: Direction) -> PathTerm {
+    fn simplified(&mut self, node: &Node<'_>, direction: Direction) -> PathTerm {
         let at = node.text_range();
         if let Some(labels) = simplified_label(node) {
             let edge = EdgePattern {
@@ -562,7 +553,7 @@ impl Cx {
             };
             return self.single_edge(edge);
         }
-        let parts = node.children().by_kind(|kind| kind != K::REL_LENGTH);
+        let parts = node.children().filter(|n| n.kind() != K::REL_LENGTH);
         let parts: Vec<_> = parts.collect();
         match node.kind() {
             K::SIMPLIFIED_CONCAT => {
@@ -615,7 +606,7 @@ impl Cx {
 
     fn simplified_child(
         &mut self,
-        parts: &[SyntaxNode],
+        parts: &[Node<'_>],
         direction: Direction,
         at: TextRange,
     ) -> PathTerm {
@@ -628,7 +619,7 @@ impl Cx {
     // --- Patterns to write -------------------------------------------------------------
 
     /// The patterns of `CREATE` or `INSERT`.
-    pub(super) fn create_pattern(&mut self, node: &SyntaxNode) -> Vec<PathPattern> {
+    pub(super) fn create_pattern(&mut self, node: &Node<'_>) -> Vec<PathPattern> {
         let writer = match node.kind() {
             K::INSERT_CLAUSE => Writer::Insert,
             _ => Writer::Create,
@@ -644,9 +635,9 @@ impl Cx {
         paths
     }
 
-    pub(super) fn merge_pattern(&mut self, node: &SyntaxNode) -> PathPattern {
+    pub(super) fn merge_pattern(&mut self, node: &Node<'_>) -> PathPattern {
         let known = self.out.vars.len();
-        let pattern = child(node, K::PATTERN).unwrap_or_else(|| node.clone());
+        let pattern = child(node, K::PATTERN).unwrap_or(*node);
         self.declare(&pattern);
         let path = self.path_pattern(&pattern);
         self.check_writable(&pattern, &path, known, Writer::Merge);
@@ -657,7 +648,7 @@ impl Cx {
     /// fully described.
     fn check_writable(
         &mut self,
-        source: &SyntaxNode,
+        source: &Node<'_>,
         path: &PathPattern,
         known: usize,
         writer: Writer,
@@ -753,7 +744,7 @@ enum Writer {
 // --- Leaves ------------------------------------------------------------------------------
 
 /// Direction of `<-[]->` and every other edge spelling.
-fn direction(node: &SyntaxNode) -> Direction {
+fn direction(node: &Node<'_>) -> Direction {
     let (mut left, mut right, mut tilde) = (false, false, false);
     for token in tokens(node) {
         match token.kind() {
@@ -775,10 +766,10 @@ fn direction(node: &SyntaxNode) -> Direction {
 }
 
 /// A simplified path that is only a label expression, and so one edge.
-fn simplified_label(node: &SyntaxNode) -> Option<LabelExpr> {
+fn simplified_label(node: &Node<'_>) -> Option<LabelExpr> {
     let mut parts = node.children().map(|n| simplified_label(&n));
     match node.kind() {
-        K::NAME => Some(LabelExpr::Name(name_text(&names(node).next()?))),
+        K::NAME => Some(LabelExpr::Name(name_of(&names(node).next()?))),
         K::SIMPLIFIED_PAREN => parts.next()?,
         K::SIMPLIFIED_NEGATION => Some(LabelExpr::Not(Box::new(parts.next()??))),
         K::SIMPLIFIED_CONJUNCTION => Some(LabelExpr::And(parts.collect::<Option<_>>()?)),
@@ -790,14 +781,14 @@ fn simplified_label(node: &SyntaxNode) -> Option<LabelExpr> {
 }
 
 /// `:A`, `:A:B`, `IS A | !B`
-pub(super) fn label_expr(node: &SyntaxNode) -> Option<LabelExpr> {
+pub(super) fn label_expr(node: &Node<'_>) -> Option<LabelExpr> {
     if let Some(inner) = node.children().next() {
         return label_term(&inner);
     }
     let mut labels: Vec<_> = tokens(node)
         .skip(1)
         .filter(|t| is_name(t.kind()))
-        .map(|t| LabelExpr::Name(name_text(&t)))
+        .map(|t| LabelExpr::Name(name_of(&t)))
         .collect();
     match labels.len() {
         0 | 1 => labels.pop(),
@@ -805,7 +796,7 @@ pub(super) fn label_expr(node: &SyntaxNode) -> Option<LabelExpr> {
     }
 }
 
-fn label_term(node: &SyntaxNode) -> Option<LabelExpr> {
+fn label_term(node: &Node<'_>) -> Option<LabelExpr> {
     let operands = || {
         let mut out = Vec::new();
         for operand in node.children().filter_map(|n| label_term(&n)) {
@@ -822,7 +813,7 @@ fn label_term(node: &SyntaxNode) -> Option<LabelExpr> {
         out
     };
     Some(match node.kind() {
-        K::NAME => LabelExpr::Name(name_text(&names(node).next()?)),
+        K::NAME => LabelExpr::Name(name_of(&names(node).next()?)),
         K::LABEL_WILDCARD_EXPR => LabelExpr::Any,
         K::LABEL_NEGATION_EXPR => LabelExpr::Not(Box::new(label_term(&node.children().next()?)?)),
         K::LABEL_PAREN_EXPR => label_term(&node.children().next()?)?,
@@ -832,9 +823,9 @@ fn label_term(node: &SyntaxNode) -> Option<LabelExpr> {
     })
 }
 
-fn bounds(tokens: &[SyntaxToken], separator: K) -> (Option<u64>, Option<u64>, bool) {
+fn bounds(tokens: &[Token<'_>], separator: K) -> (Option<u64>, Option<u64>, bool) {
     let split = tokens.iter().position(|t| t.kind() == separator);
-    let number = |tokens: &[SyntaxToken]| {
+    let number = |tokens: &[Token<'_>]| {
         let literal = tokens.iter().find(|t| t.kind() == K::INT_LITERAL)?;
         integer(literal.text())
     };
@@ -845,7 +836,7 @@ fn bounds(tokens: &[SyntaxToken], separator: K) -> (Option<u64>, Option<u64>, bo
 }
 
 /// `*`, `*n`, `*n..m` (openCypher): at least one hop unless stated.
-fn hop_range(node: &SyntaxNode) -> Quantifier {
+fn hop_range(node: &Node<'_>) -> Quantifier {
     let tokens: Vec<_> = tokens(node).collect();
     match bounds(&tokens, K::DOT_DOT) {
         (min, max, true) => Quantifier {
@@ -861,7 +852,7 @@ fn hop_range(node: &SyntaxNode) -> Quantifier {
 }
 
 /// Path mode and search prefix (GQL §16.6).
-fn path_prefix(node: &SyntaxNode) -> PathPrefix {
+fn path_prefix(node: &Node<'_>) -> PathPrefix {
     let mut count = None;
     let (mut all, mut any, mut shortest, mut groups) = (false, false, false, false);
     let mut mode = None;
@@ -872,7 +863,7 @@ fn path_prefix(node: &SyntaxNode) -> PathPrefix {
             K::SHORTEST_KW => shortest = true,
             K::GROUP_KW | K::GROUPS_KW => groups = true,
             K::INT_LITERAL => count = integer(token.text()).map(Count::Number),
-            K::PARAM => count = Some(Count::Parameter(param_text(&token))),
+            K::PARAM => count = Some(Count::Parameter(param_text(token.text()))),
             K::WALK_KW => mode = Some(PathMode::Walk),
             K::TRAIL_KW => mode = Some(PathMode::Trail),
             K::SIMPLE_KW => mode = Some(PathMode::Simple),
@@ -892,10 +883,9 @@ fn path_prefix(node: &SyntaxNode) -> PathPrefix {
     PathPrefix { search, mode }
 }
 
-fn labels(node: &SyntaxNode) -> Option<LabelExpr> {
-    let labels =
-        node.first_child_by_kind(&|kind| matches!(kind, K::LABEL_EXPR | K::REL_TYPE_EXPR))?;
-    label_expr(&labels)
+fn labels(node: &Node<'_>) -> Option<LabelExpr> {
+    let mut children = node.children();
+    label_expr(&children.find(|n| matches!(n.kind(), K::LABEL_EXPR | K::REL_TYPE_EXPR))?)
 }
 
 /// Whether part of a path may repeat without limit (GQL §16.7).

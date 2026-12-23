@@ -41,6 +41,7 @@ be 0.2.0. Why, and what of the specs no longer holds, is in
 - Lint levels in `cypher-project.toml` have an effect.
 - A tree-sitter grammar for the same language.
 - Tests that run plans and compare the results with the openCypher TCK.
+- `Parse::root`, a tree to read from the top without an allocation per node.
 
 ### Fixed
 

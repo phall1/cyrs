@@ -1,48 +1,36 @@
 //! Helpers for reading the CST.
-//!
-//! A cursor to a child is an allocation, so these look at its kind first.
 
-use cyrs_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+use cyrs_syntax::{Element, Node, SyntaxKind, Token};
 use smol_str::SmolStr;
 
 use SyntaxKind as K;
 
 /// First child node of a kind.
-pub(crate) fn child(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
-    node.first_child_by_kind(&|k| k == kind)
+pub(crate) fn child<'t>(node: &Node<'t>, kind: SyntaxKind) -> Option<Node<'t>> {
+    children(node, kind).next()
 }
 
 /// Child nodes of a kind.
-pub(crate) fn children(
-    node: &SyntaxNode,
+pub(crate) fn children<'t>(
+    node: &Node<'t>,
     kind: SyntaxKind,
-) -> impl Iterator<Item = SyntaxNode> + use<> {
-    node.children().by_kind(move |k| k == kind)
+) -> impl Iterator<Item = Node<'t>> + use<'t> {
+    node.children().filter(move |n| n.kind() == kind)
 }
 
 /// Direct tokens, without trivia.
-pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + use<> {
-    tokens_where(node, |k| !k.is_trivia())
-}
-
-fn tokens_where<F: Fn(SyntaxKind) -> bool>(
-    node: &SyntaxNode,
-    matches: F,
-) -> impl Iterator<Item = SyntaxToken> + use<F> {
-    node.children_with_tokens()
-        .by_kind(matches)
-        .filter_map(SyntaxElement::into_token)
+pub(crate) fn tokens<'t>(node: &Node<'t>) -> impl Iterator<Item = Token<'t>> + use<'t> {
+    node.tokens().filter(|t| !t.kind().is_trivia())
 }
 
 /// Whether a token of this kind is a direct child.
-pub(crate) fn has(node: &SyntaxNode, kind: SyntaxKind) -> bool {
-    let children = node.green();
-    children.children().any(|c| c.kind().0 == kind as u16)
+pub(crate) fn has(node: &Node<'_>, kind: SyntaxKind) -> bool {
+    node.tokens().any(|t| t.kind() == kind)
 }
 
 /// Direct tokens that are names, or could be.
-pub(crate) fn names(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + use<> {
-    tokens_where(node, is_name)
+pub(crate) fn names<'t>(node: &Node<'t>) -> impl Iterator<Item = Token<'t>> + use<'t> {
+    node.tokens().filter(|t| is_name(t.kind()))
 }
 
 /// Whether a token can be a name: an identifier, which includes a keyword used
@@ -53,8 +41,8 @@ pub fn is_name(kind: SyntaxKind) -> bool {
 }
 
 /// Child nodes that are expressions.
-pub(crate) fn exprs(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> + use<> {
-    node.children().by_kind(is_expr)
+pub(crate) fn exprs<'t>(node: &Node<'t>) -> impl Iterator<Item = Node<'t>> + use<'t> {
+    node.children().filter(|n| is_expr(n.kind()))
 }
 
 fn is_expr(kind: SyntaxKind) -> bool {
@@ -102,11 +90,15 @@ fn is_expr(kind: SyntaxKind) -> bool {
     )
 }
 
-/// Text of a name: without quotes or escapes.
+/// The name that a token is.
+pub(crate) fn name_of(token: &Token<'_>) -> SmolStr {
+    name_text(token.kind(), token.text())
+}
+
+/// A name without quotes or escapes.
 #[must_use]
-pub fn name_text(token: &SyntaxToken) -> SmolStr {
-    let text = token.text();
-    match token.kind() {
+pub fn name_text(kind: SyntaxKind, text: &str) -> SmolStr {
+    match kind {
         K::QUOTED_IDENT => {
             let inner = text.trim_start_matches('@');
             let inner = inner.strip_prefix('`').unwrap_or(inner);
@@ -120,8 +112,8 @@ pub fn name_text(token: &SyntaxToken) -> SmolStr {
 
 /// `$name` or `$$name` without the sigil and quotes.
 #[must_use]
-pub fn param_text(token: &SyntaxToken) -> SmolStr {
-    let name = token.text().trim_start_matches('$');
+pub fn param_text(text: &str) -> SmolStr {
+    let name = text.trim_start_matches('$');
     match name.as_bytes().first() {
         Some(b'"' | b'\'') => unquote(name),
         Some(b'`') => SmolStr::new(name.trim_matches('`').replace("``", "`")),
@@ -227,17 +219,17 @@ pub(crate) fn bytes(text: &str) -> Vec<u8> {
 }
 
 /// `key: value` pairs of a map or property map.
-pub(crate) fn entries(node: &SyntaxNode) -> Vec<(SyntaxToken, Option<SyntaxNode>)> {
-    let mut out: Vec<(SyntaxToken, Option<SyntaxNode>)> = Vec::new();
-    for element in node.children_with_tokens() {
+pub(crate) fn entries<'t>(node: &Node<'t>) -> Vec<(Token<'t>, Option<Node<'t>>)> {
+    let mut out: Vec<(Token<'t>, Option<Node<'t>>)> = Vec::new();
+    for element in node.elements() {
         match element {
-            SyntaxElement::Token(t) if is_name(t.kind()) => out.push((t, None)),
-            SyntaxElement::Node(n) => {
+            Element::Token(t) if is_name(t.kind()) => out.push((t, None)),
+            Element::Node(n) => {
                 if let Some(last) = out.last_mut() {
                     last.1 = Some(n);
                 }
             }
-            SyntaxElement::Token(_) => {}
+            Element::Token(_) => {}
         }
     }
     out

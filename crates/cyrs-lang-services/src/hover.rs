@@ -65,7 +65,7 @@ fn describe(db: &DatabaseSnapshot, file: FileId, token: &SyntaxToken) -> Option<
         return Some(format!("```cypher\n{signature}\n```"));
     }
     if let Some(dot) = previous(token).filter(|t| t.kind() == K::DOT) {
-        let name = name_text(token);
+        let name = name_text(token.kind(), token.text());
         let mut declared = properties_of(db, file, &dot).into_iter();
         let property = declared.find(|p| p.name == name)?;
         return Some(format!("**property** {}", property_text(&property)));

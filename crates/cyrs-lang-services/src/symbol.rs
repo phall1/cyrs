@@ -100,11 +100,11 @@ pub fn symbol_at(db: &DatabaseSnapshot, file: FileId, offset: TextSize) -> Optio
 pub(crate) fn symbol(program: &Program, token: &SyntaxToken) -> Option<Symbol> {
     let range = token.text_range();
     let (name, kind, var) = match token.kind() {
-        K::PARAM | K::SUBST_PARAM => (param_text(token), SymbolKind::Parameter, None),
+        K::PARAM | K::SUBST_PARAM => (param_text(token.text()), SymbolKind::Parameter, None),
         kind if !is_name(kind) => return None,
         _ => {
             if let Some(kind) = label_kind(program, token) {
-                (name_text(token), kind, None)
+                (name_text(token.kind(), token.text()), kind, None)
             } else {
                 let found = program.ref_at(range.start()).filter(|r| r.span == range)?;
                 let name = program.var(found.var).name.clone();

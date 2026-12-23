@@ -18,7 +18,7 @@ use text_size::{TextRange, TextSize};
 use thiserror::Error;
 
 use crate::lexer::{LexToken, Lexed, lex};
-use crate::{Lang, SyntaxKind, SyntaxNode, builder};
+use crate::{Lang, Node, SyntaxKind, SyntaxNode, builder};
 
 /// Result of parsing one source text.
 #[derive(Debug, Clone)]
@@ -33,6 +33,12 @@ impl Parse {
     #[must_use]
     pub fn syntax(&self) -> SyntaxNode {
         SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// The same to be read from the top, which is much cheaper.
+    #[must_use]
+    pub fn root(&self) -> Node<'_> {
+        Node::root(&self.green)
     }
 
     /// The green tree, for callers that share it across threads.

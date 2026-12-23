@@ -24,6 +24,7 @@ mod lexer;
 mod line_index;
 mod parser;
 mod range_ext;
+mod tree;
 
 pub use edit::TextEdit;
 pub use kind::{KEYWORDS, KeywordClass, SyntaxKind, is_gql_reserved, keyword};
@@ -32,6 +33,7 @@ pub use line_index::{LineCol, LineIndex, WideLineCol};
 pub use parser::{Parse, Step, SyntaxError, parse};
 pub use range_ext::TextRangeExt;
 pub use rowan::{NodeOrToken, WalkEvent};
+pub use tree::{Element, Node, Token};
 
 use rowan::Language;
 

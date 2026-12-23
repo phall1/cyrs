@@ -1,13 +1,12 @@
 //! Expressions.
 
-use cyrs_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+use cyrs_syntax::{Node, SyntaxKind as K, TextRange, Token};
 use smol_str::{SmolStr, ToSmolStr, format_smolstr};
 
 use super::pattern::label_expr;
 use super::{Aggregation, Cx};
 use crate::cst::{
-    bytes, child, children, exprs, float, has, integer, name_text, names, param_text, tokens,
-    unquote,
+    bytes, child, children, exprs, float, has, integer, name_of, names, param_text, tokens, unquote,
 };
 use crate::model::*;
 use crate::visit::any_expr;
@@ -60,7 +59,7 @@ fn balanced(op: BinaryOp, parts: &mut impl Iterator<Item = Expr>, count: usize) 
 }
 
 /// The operator of an `AND`, `OR` or `XOR`.
-fn logic(node: &SyntaxNode) -> Option<BinaryOp> {
+fn logic(node: &Node<'_>) -> Option<BinaryOp> {
     let is_logic = |op: &BinaryOp| matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Xor);
     let node = Some(node).filter(|n| n.kind() == K::BINARY_EXPR)?;
     operator(node).filter(is_logic)
@@ -71,15 +70,23 @@ fn string(text: impl Into<SmolStr>) -> ExprKind {
 }
 
 impl Cx {
+    /// Runs `f` for a `WHERE` condition, or for something else.
+    pub(super) fn conditional<T>(&mut self, yes: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.is_condition, yes);
+        let value = f(self);
+        self.is_condition = saved;
+        value
+    }
+
     /// The first expression below a node.
-    pub(super) fn expr_child(&mut self, node: &SyntaxNode) -> Expr {
+    pub(super) fn expr_child(&mut self, node: &Node<'_>) -> Expr {
         match exprs(node).next() {
             Some(expr) => self.expr(&expr),
             None => missing(node),
         }
     }
 
-    fn optional(&mut self, node: Option<SyntaxNode>, parent: &SyntaxNode) -> Expr {
+    fn optional(&mut self, node: Option<Node<'_>>, parent: &Node<'_>) -> Expr {
         match node {
             Some(node) => self.expr(&node),
             None => missing(parent),
@@ -103,24 +110,40 @@ impl Cx {
         }
     }
 
-    pub(super) fn expr(&mut self, node: &SyntaxNode) -> Expr {
+    /// An expression that extends no other to the right.
+    fn innermost(&mut self, node: &Node<'_>) -> Expr {
+        self.is_condition &= match node.kind() {
+            K::PAREN_EXPR | K::PATTERN_PREDICATE => true,
+            K::UNARY_EXPR => has(node, K::NOT_KW),
+            _ => false,
+        };
+        // Parentheses only group; the inner expression keeps its own span.
+        if node.kind() == K::PAREN_EXPR {
+            return self.expr_child(node);
+        }
+        Expr {
+            kind: self.expr_kind(node),
+            span: node.text_range(),
+        }
+    }
+
+    pub(super) fn expr(&mut self, node: &Node<'_>) -> Expr {
         // Chains such as `a + b + c` and `a.b.c` nest to the left and can be
         // long, so walk down them without recursion.
         let mut chain = Vec::new();
-        let mut innermost = node.clone();
+        let mut innermost = *node;
         while let Some(operand) = self.left_operand(&innermost) {
             chain.push(std::mem::replace(&mut innermost, operand));
         }
-        // Parentheses only group; the inner expression keeps its own span.
-        let mut value = if innermost.kind() == K::PAREN_EXPR {
-            self.expr_child(&innermost)
-        } else {
-            Expr {
-                kind: self.expr_kind(&innermost),
-                span: innermost.text_range(),
-            }
-        };
+        // The operands of these are conditions if the whole is one.
+        let is_condition = std::mem::take(&mut self.is_condition);
+        let logical = chain.iter().take_while(|n| logic(n).is_some()).count();
+        let logical = if is_condition { logical } else { 0 };
+        let mut value = self.conditional(is_condition && logical == chain.len(), |cx| {
+            cx.innermost(&innermost)
+        });
         while let Some(node) = chain.pop() {
+            let is_condition = chain.len() < logical;
             let Some(op) = logic(&node) else {
                 let span = node.text_range();
                 let kind = self.with_operand(&node, value);
@@ -128,11 +151,14 @@ impl Cx {
                 continue;
             };
             let mut parts = vec![value];
-            let mut regrouped = self.logic_operand(op, &node, &mut parts);
+            let mut add = |node: &Node<'_>| {
+                self.conditional(is_condition, |cx| cx.logic_operand(op, node, &mut parts))
+            };
+            let mut regrouped = add(&node);
             while regrouped.is_empty()
                 && let Some(node) = chain.pop_if(|node| logic(node) == Some(op))
             {
-                regrouped = self.logic_operand(op, &node, &mut parts);
+                regrouped = add(&node);
             }
             let count = parts.len();
             value = balanced(op, &mut parts.into_iter(), count);
@@ -150,13 +176,8 @@ impl Cx {
     /// The tree has `a OR (b XOR c)`, as openCypher says. In GQL `OR` and
     /// `XOR` are equals, so it is `(a OR b) XOR c`: then this adds `b` and
     /// returns `c`, and whatever else there is an `XOR` in front of.
-    fn logic_operand(
-        &mut self,
-        op: BinaryOp,
-        node: &SyntaxNode,
-        parts: &mut Vec<Expr>,
-    ) -> Vec<Expr> {
-        let is_xor = |node: &SyntaxNode| logic(node) == Some(BinaryOp::Xor);
+    fn logic_operand(&mut self, op: BinaryOp, node: &Node<'_>, parts: &mut Vec<Expr>) -> Vec<Expr> {
+        let is_xor = |node: &Node<'_>| logic(node) == Some(BinaryOp::Xor);
         let mut first = exprs(node).nth(1);
         let mut chain = Vec::new();
         if op == BinaryOp::Or && self.dialect == DialectMode::GqlAligned {
@@ -174,7 +195,7 @@ impl Cx {
     }
 
     /// The operand that `node` extends to the right.
-    fn left_operand(&self, node: &SyntaxNode) -> Option<SyntaxNode> {
+    fn left_operand<'t>(&self, node: &Node<'t>) -> Option<Node<'t>> {
         let extends = matches!(
             node.kind(),
             K::PROP_ACCESS_EXPR
@@ -199,16 +220,16 @@ impl Cx {
         (!is_constructor).then_some(operand)
     }
 
-    fn right_operand(&mut self, node: &SyntaxNode) -> Expr {
+    fn right_operand(&mut self, node: &Node<'_>) -> Expr {
         let operand = exprs(node).nth(1);
         self.optional(operand, node)
     }
 
     /// The value of a node whose [`Self::left_operand`] is `operand`.
-    fn with_operand(&mut self, node: &SyntaxNode, operand: Expr) -> ExprKind {
+    fn with_operand(&mut self, node: &Node<'_>, operand: Expr) -> ExprKind {
         match node.kind() {
             K::PROP_ACCESS_EXPR => match names(node).last() {
-                Some(key) => ExprKind::Prop(boxed(operand), name_text(&key)),
+                Some(key) => ExprKind::Prop(boxed(operand), name_of(&key)),
                 None => ExprKind::Error,
             },
             K::INDEX_EXPR | K::SUBSCRIPT_EXPR => {
@@ -225,13 +246,13 @@ impl Cx {
         }
     }
 
-    fn expr_kind(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn expr_kind(&mut self, node: &Node<'_>) -> ExprKind {
         match node.kind() {
             K::LITERAL_EXPR => self.literal(node, false),
             K::TYPED_TEMPORAL_LITERAL => temporal(node),
             K::PARAM_EXPR => tokens(node)
                 .next()
-                .map_or(ExprKind::Error, |t| ExprKind::Param(param_text(&t))),
+                .map_or(ExprKind::Error, |t| ExprKind::Param(param_text(t.text()))),
             K::VAR_EXPR => self.variable(node),
             K::INDEX_EXPR => self.constructor(node),
             K::SLICE_EXPR => self.slice(node),
@@ -288,13 +309,13 @@ impl Cx {
         }
     }
 
-    fn all(&mut self, node: &SyntaxNode) -> Vec<Expr> {
+    fn all(&mut self, node: &Node<'_>) -> Vec<Expr> {
         exprs(node).map(|n| self.expr(&n)).collect()
     }
 
     // --- Atoms -----------------------------------------------------------------
 
-    fn literal(&mut self, node: &SyntaxNode, negative: bool) -> ExprKind {
+    fn literal(&mut self, node: &Node<'_>, negative: bool) -> ExprKind {
         let Some(token) = tokens(node).next() else {
             return ExprKind::Error;
         };
@@ -326,11 +347,11 @@ impl Cx {
     }
 
     /// A variable, or a GQL keyword the parser could not tell from one.
-    fn variable(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn variable(&mut self, node: &Node<'_>) -> ExprKind {
         let Some(token) = names(node).next() else {
             return ExprKind::Error;
         };
-        let name = name_text(&token);
+        let name = name_of(&token);
         if let Some(var) = self.lookup(&name) {
             self.reference(var, token.text_range(), false);
             return ExprKind::Var(var);
@@ -343,7 +364,7 @@ impl Cx {
     }
 
     /// Whether a node is the bare word `word` and not a variable.
-    fn is_free_word(&self, node: &SyntaxNode, words: &[&str]) -> bool {
+    fn is_free_word(&self, node: &Node<'_>, words: &[&str]) -> bool {
         node.kind() == K::VAR_EXPR
             && names(node).next().is_some_and(|t| {
                 t.kind() != K::QUOTED_IDENT
@@ -353,7 +374,7 @@ impl Cx {
     }
 
     /// `LIST [x]` or `PATH [n]`: with a single element it looks like an index.
-    fn constructor(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn constructor(&mut self, node: &Node<'_>) -> ExprKind {
         let is_path = exprs(node)
             .next()
             .is_some_and(|word| self.is_free_word(&word, &["PATH"]));
@@ -365,7 +386,7 @@ impl Cx {
         }
     }
 
-    fn slice(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn slice(&mut self, node: &Node<'_>) -> ExprKind {
         let dots = tokens(node).find(|t| t.kind() == K::DOT_DOT);
         let dots = dots.map_or(node.text_range().end(), |t| t.text_range().start());
         let base = self.expr_child(node);
@@ -383,7 +404,7 @@ impl Cx {
     }
 
     /// `n {.a, b: 1}`, or `RECORD {a: 1}`.
-    fn map_projection(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn map_projection(&mut self, node: &Node<'_>) -> ExprKind {
         let base = exprs(node).next();
         let record = base
             .as_ref()
@@ -413,12 +434,12 @@ impl Cx {
         ExprKind::Map(entries)
     }
 
-    fn map_item(&mut self, item: &SyntaxNode, base: Option<&Expr>) -> Option<MapItem> {
+    fn map_item(&mut self, item: &Node<'_>, base: Option<&Expr>) -> Option<MapItem> {
         if has(item, K::STAR) {
             return Some(MapItem::AllProperties);
         }
         let key = names(item).next()?;
-        let name = name_text(&key);
+        let name = name_of(&key);
         let at = item.text_range();
         let value = if has(item, K::DOT) {
             let base = base.cloned().unwrap_or_else(|| missing(item));
@@ -434,7 +455,7 @@ impl Cx {
 
     // --- Calls -------------------------------------------------------------------
 
-    fn call(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn call(&mut self, node: &Node<'_>) -> ExprKind {
         let name = exprs(node).next().map(|n| dotted_name(&n));
         let name = name.unwrap_or_default();
         let distinct = has(node, K::DISTINCT_KW);
@@ -504,7 +525,7 @@ impl Cx {
 
     /// `TRIM(side? characters? FROM source)` as `trim(source, characters,
     /// side)` with the defaults filled in; anything else unchanged.
-    fn trim_arguments(&mut self, list: &SyntaxNode) -> Vec<Expr> {
+    fn trim_arguments(&mut self, list: &Node<'_>) -> Vec<Expr> {
         let from = tokens(list).find(|t| t.kind() == K::FROM_KW);
         let mut args = self.all(list);
         let Some(from) = from else { return args };
@@ -528,12 +549,12 @@ impl Cx {
     }
 
     /// `NORMALIZE(text, NFC)` as `normalize(text, 'NFC')`.
-    fn normalize_arguments(&mut self, list: &SyntaxNode) -> Vec<Expr> {
+    fn normalize_arguments(&mut self, list: &Node<'_>) -> Vec<Expr> {
         let mut nodes: Vec<_> = exprs(list).collect();
         let form = nodes.pop_if(|n| self.is_free_word(n, &["NFC", "NFD", "NFKC", "NFKD"]));
         let mut args: Vec<_> = nodes.iter().map(|n| self.expr(n)).collect();
         args.extend(form.map(|form| Expr {
-            kind: string(form.text().to_string().to_uppercase()),
+            kind: string(form.text().to_uppercase()),
             span: form.text_range(),
         }));
         args
@@ -541,7 +562,7 @@ impl Cx {
 
     // --- Operators ----------------------------------------------------------------
 
-    fn unary(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn unary(&mut self, node: &Node<'_>) -> ExprKind {
         let op = match tokens(node).next().map(|t| t.kind()) {
             Some(K::NOT_KW) => UnaryOp::Not,
             Some(K::MINUS) => UnaryOp::Neg,
@@ -559,7 +580,7 @@ impl Cx {
         ExprKind::Unary(op, boxed(self.optional(operand, node)))
     }
 
-    fn binary(&mut self, node: &SyntaxNode, lhs: Expr) -> ExprKind {
+    fn binary(&mut self, node: &Node<'_>, lhs: Expr) -> ExprKind {
         let rhs = self.right_operand(node);
         let Some(op) = operator(node) else {
             return ExprKind::Error;
@@ -589,7 +610,7 @@ impl Cx {
     }
 
     /// The part of an `IS` predicate after its operand.
-    fn predicate(&mut self, node: &SyntaxNode, operand: Expr) -> ExprKind {
+    fn predicate(&mut self, node: &Node<'_>, operand: Expr) -> ExprKind {
         let test = match node.kind() {
             K::IS_NULL_EXPR => Some(Predicate::Null),
             K::TRUTH_VALUE_PREDICATE => Some(Predicate::Truth(if has(node, K::TRUE_KW) {
@@ -633,7 +654,7 @@ impl Cx {
 
     // --- CASE ------------------------------------------------------------------------
 
-    fn case(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn case(&mut self, node: &Node<'_>) -> ExprKind {
         let operand = exprs(node).next().map(|n| boxed(self.expr(&n)));
         let arms = children(node, K::CASE_WHEN_ARM)
             .map(|arm| self.case_arm(&arm, operand.is_some()))
@@ -647,7 +668,7 @@ impl Cx {
     }
 
     /// `WHEN a, b THEN c`
-    fn case_arm(&mut self, arm: &SyntaxNode, has_operand: bool) -> (Expr, Expr) {
+    fn case_arm(&mut self, arm: &Node<'_>, has_operand: bool) -> (Expr, Expr) {
         let then = tokens(arm).find(|t| t.kind() == K::THEN_KW);
         let then = then.map_or(arm.text_range().end(), |t| t.text_range().start());
         let (mut condition, mut result): (Option<Expr>, _) = (None, None);
@@ -656,7 +677,8 @@ impl Cx {
                 result = Some(self.expr(&part));
                 continue;
             }
-            let test = self.when_operand(&part, has_operand);
+            let is_condition = condition.is_none() && part.kind() != K::WHEN_OPERAND;
+            let test = self.conditional(is_condition, |cx| cx.when_operand(&part, has_operand));
             condition = Some(match condition {
                 None => test,
                 Some(earlier) => Expr {
@@ -671,7 +693,7 @@ impl Cx {
         )
     }
 
-    fn when_operand(&mut self, node: &SyntaxNode, has_operand: bool) -> Expr {
+    fn when_operand(&mut self, node: &Node<'_>, has_operand: bool) -> Expr {
         let at = node.text_range();
         let operand = Expr {
             kind: ExprKind::CaseOperand,
@@ -708,7 +730,7 @@ impl Cx {
     // --- Comprehensions ------------------------------------------------------------------
 
     /// `WHERE` and result of a comprehension: tokens tell which is which.
-    fn list_comprehension(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn list_comprehension(&mut self, node: &Node<'_>) -> ExprKind {
         let list = self.expr_child(node);
         let pipe = tokens(node).find(|t| t.kind() == K::PIPE);
         let pipe = pipe.map_or(node.text_range().end(), |t| t.text_range().start());
@@ -716,7 +738,8 @@ impl Cx {
             let (mut filter, mut value) = (None, None);
             for part in exprs(node).skip(1) {
                 let is_filter = part.text_range().start() < pipe;
-                let part = Some(boxed(cx.expr(&part)));
+                let part = cx.conditional(is_filter, |cx| cx.expr(&part));
+                let part = Some(boxed(part));
                 if is_filter {
                     filter = part;
                 } else {
@@ -732,7 +755,7 @@ impl Cx {
         })
     }
 
-    fn list_predicate(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn list_predicate(&mut self, node: &Node<'_>) -> ExprKind {
         let kind = match tokens(node).next().map(|t| t.kind()) {
             Some(K::ALL_KW) => ListPredicateKind::All,
             Some(K::NONE_KW) => ListPredicateKind::None,
@@ -744,14 +767,16 @@ impl Cx {
             kind,
             var,
             list: boxed(list),
-            filter: exprs(node).nth(1).map(|n| boxed(cx.expr(&n))),
+            filter: exprs(node)
+                .nth(1)
+                .map(|n| boxed(cx.conditional(true, |cx| cx.expr(&n)))),
         })
     }
 
     /// Bind the element variable of a comprehension while running `f`.
     fn element_scope(
         &mut self,
-        node: &SyntaxNode,
+        node: &Node<'_>,
         f: impl FnOnce(&mut Self, VarId) -> ExprKind,
     ) -> ExprKind {
         self.with_aggregation(Aggregation::No, |cx| {
@@ -762,7 +787,7 @@ impl Cx {
         })
     }
 
-    fn pattern_comprehension(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn pattern_comprehension(&mut self, node: &Node<'_>) -> ExprKind {
         self.with_aggregation(Aggregation::No, |cx| {
             cx.scoped(node, |cx| {
                 let closed = std::mem::take(&mut cx.closed_patterns);
@@ -775,12 +800,13 @@ impl Cx {
     }
 
     /// `EXISTS { pattern }`, a bare pattern, or a `shortestPath` call.
-    fn pattern_value(&mut self, node: &SyntaxNode) -> ExprKind {
+    fn pattern_value(&mut self, node: &Node<'_>) -> ExprKind {
+        let is_condition = std::mem::take(&mut self.is_condition);
         let bare = !has(node, K::EXISTS_KW);
         let function = child(node, K::PATTERN)
             .and_then(|pattern| child(&pattern, K::SHORTEST_PATH_PATTERN))
             .filter(|_| bare);
-        if bare && function.is_none() && !is_condition(node) {
+        if bare && function.is_none() && !is_condition {
             self.error(
                 HirErrorKind::Invalid("a pattern is a condition, not a value; use EXISTS { … }"),
                 node.text_range(),
@@ -806,7 +832,7 @@ impl Cx {
         &mut self,
         mut pattern: GraphPattern,
         all: bool,
-        node: &SyntaxNode,
+        node: &Node<'_>,
     ) -> ExprKind {
         let at = node.text_range();
         let var = self.anonymous(VarKind::Path, at);
@@ -836,7 +862,7 @@ impl Cx {
 
     // --- Nested queries ----------------------------------------------------------------------
 
-    fn nested_query(&mut self, statement: &SyntaxNode, needs_result: bool) -> Query {
+    fn nested_query(&mut self, statement: &Node<'_>, needs_result: bool) -> Query {
         let closed = std::mem::take(&mut self.closed_patterns);
         let saved = std::mem::replace(&mut self.result_optional, !needs_result);
         let read_only = std::mem::replace(&mut self.read_only, true);
@@ -847,14 +873,14 @@ impl Cx {
         query
     }
 
-    fn nested_block(&mut self, block: &SyntaxNode) -> Query {
+    fn nested_block(&mut self, block: &Node<'_>) -> Query {
         match child(block, K::STATEMENT) {
             Some(statement) => self.nested_query(&statement, true),
             None => self.block(block),
         }
     }
 
-    fn value_query(&mut self, block: &SyntaxNode) -> ExprKind {
+    fn value_query(&mut self, block: &Node<'_>) -> ExprKind {
         let errors = self.out.errors.len();
         let query = self.nested_block(block);
         // A query that is wrong already may lack columns for that reason.
@@ -868,43 +894,16 @@ impl Cx {
     }
 }
 
-/// Whether an expression is a `WHERE` condition or an operand of one.
-fn is_condition(node: &SyntaxNode) -> bool {
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    match parent.kind() {
-        K::PAREN_EXPR => is_condition(&parent),
-        K::UNARY_EXPR => has(&parent, K::NOT_KW) && is_condition(&parent),
-        K::BINARY_EXPR => {
-            let logical = matches!(
-                operator(&parent),
-                Some(BinaryOp::And | BinaryOp::Or | BinaryOp::Xor)
-            );
-            logical && is_condition(&parent)
-        }
-        K::WHERE_CLAUSE | K::FILTER_CLAUSE | K::HAVING_CLAUSE => true,
-        K::CASE_WHEN_ARM => exprs(&parent).next().as_ref() == Some(node),
-        K::LIST_PREDICATE_EXPR | K::LIST_COMPREHENSION => {
-            exprs(&parent).nth(1).as_ref() == Some(node) && has(&parent, K::WHERE_KW)
-        }
-        _ => false,
-    }
-}
-
 /// `ns.name` of a call.
-fn dotted_name(node: &SyntaxNode) -> SmolStr {
-    let own = names(node)
-        .last()
-        .map(|t| name_text(&t))
-        .unwrap_or_default();
+fn dotted_name(node: &Node<'_>) -> SmolStr {
+    let own = names(node).last().map(|t| name_of(&t)).unwrap_or_default();
     match exprs(node).next() {
         Some(prefix) => format_smolstr!("{}.{own}", dotted_name(&prefix)),
         None => own,
     }
 }
 
-fn temporal(node: &SyntaxNode) -> ExprKind {
+fn temporal(node: &Node<'_>) -> ExprKind {
     let mut parts = tokens(node);
     let kind = match parts.next().map(|t| t.kind()) {
         Some(K::DATE_KW) => Temporal::Date,
@@ -917,7 +916,7 @@ fn temporal(node: &SyntaxNode) -> ExprKind {
 }
 
 /// GQL words that are values on their own.
-fn keyword_value(token: &SyntaxToken) -> Option<ExprKind> {
+fn keyword_value(token: &Token<'_>) -> Option<ExprKind> {
     if token.kind() == K::QUOTED_IDENT {
         return None;
     }
@@ -959,7 +958,7 @@ fn comparison_rhs(expr: &Expr) -> Option<Expr> {
 }
 
 /// The operator of an infix expression.
-fn operator(node: &SyntaxNode) -> Option<BinaryOp> {
+fn operator(node: &Node<'_>) -> Option<BinaryOp> {
     tokens(node).find_map(|t| {
         Some(match t.kind() {
             K::PLUS => BinaryOp::Add,
@@ -989,7 +988,7 @@ fn operator(node: &SyntaxNode) -> Option<BinaryOp> {
 }
 
 /// Stands for an expression that `node` should have after it.
-pub(super) fn missing(node: &SyntaxNode) -> Expr {
+pub(super) fn missing(node: &Node<'_>) -> Expr {
     Expr {
         kind: ExprKind::Error,
         span: TextRange::empty(node.text_range().end()),

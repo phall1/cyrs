@@ -2,18 +2,18 @@
 
 use std::collections::BTreeSet;
 
-use cyrs_syntax::{SyntaxKind as K, SyntaxNode};
+use cyrs_syntax::{Node, SyntaxKind as K};
 
 use super::catalog::catalog_path;
 use super::expr::missing;
 use super::{Aggregation, Cx};
-use crate::cst::{child, children, exprs, has, is_name, name_text, names, tokens};
+use crate::cst::{child, children, exprs, has, is_name, name_of, names, tokens};
 use crate::model::*;
 
 impl Cx {
     /// Lower one clause, appending what it desugars to. Returns the result
     /// columns if it could end the query.
-    pub(super) fn clause(&mut self, node: &SyntaxNode, out: &mut Vec<Clause>) -> Vec<Column> {
+    pub(super) fn clause(&mut self, node: &Node<'_>, out: &mut Vec<Clause>) -> Vec<Column> {
         if self.read_only && is_write(node.kind()) {
             let message = "a query inside an expression cannot change the graph";
             self.error(HirErrorKind::Misplaced(message), node.text_range());
@@ -83,18 +83,20 @@ impl Cx {
         columns
     }
 
-    fn condition(&mut self, node: &SyntaxNode) -> Expr {
-        self.with_aggregation(Aggregation::No, |cx| cx.expr_child(node))
+    fn condition(&mut self, node: &Node<'_>) -> Expr {
+        self.with_aggregation(Aggregation::No, |cx| {
+            cx.conditional(true, |cx| cx.expr_child(node))
+        })
     }
 
     /// The `WHERE` directly below a node.
-    pub(super) fn where_child(&mut self, node: &SyntaxNode) -> Option<Expr> {
+    pub(super) fn where_child(&mut self, node: &Node<'_>) -> Option<Expr> {
         let clause = child(node, K::WHERE_CLAUSE)?;
         Some(self.condition(&clause))
     }
 
     /// Each item can use the ones before it.
-    pub(super) fn let_items(&mut self, node: &SyntaxNode) -> Vec<LetItem> {
+    pub(super) fn let_items(&mut self, node: &Node<'_>) -> Vec<LetItem> {
         let nested = node.kind() == K::LET_EXPR;
         children(node, K::LET_ITEM)
             .map(|item| {
@@ -107,7 +109,7 @@ impl Cx {
             .collect()
     }
 
-    fn for_clause(&mut self, node: &SyntaxNode) -> ClauseKind {
+    fn for_clause(&mut self, node: &Node<'_>) -> ClauseKind {
         let list = self.expr_child(node);
         let mut bound = children(node, K::NAME);
         let var = match bound.next() {
@@ -121,7 +123,7 @@ impl Cx {
         ClauseKind::For { var, list, index }
     }
 
-    fn procedure_call(&mut self, node: &SyntaxNode, columns: &mut Vec<Column>) -> ProcedureCall {
+    fn procedure_call(&mut self, node: &Node<'_>, columns: &mut Vec<Column>) -> ProcedureCall {
         let name = child(node, K::PROCEDURE_NAME).map(|n| catalog_path(&n));
         let args = has(node, K::L_PAREN).then(|| exprs(node).map(|n| self.expr(&n)).collect());
         let yields = child(node, K::YIELD_SUBCLAUSE).filter(|y| !has(y, K::STAR));
@@ -148,7 +150,7 @@ impl Cx {
         }
     }
 
-    fn subquery(&mut self, node: &SyntaxNode, columns: &mut Vec<Column>) -> ClauseKind {
+    fn subquery(&mut self, node: &Node<'_>, columns: &mut Vec<Column>) -> ClauseKind {
         let imports = child(node, K::SCOPE_CLAUSE).map(|scope| {
             let mut vars = Vec::new();
             for name in children(&scope, K::NAME) {
@@ -192,9 +194,9 @@ impl Cx {
         }
     }
 
-    fn resolve_name(&mut self, node: &SyntaxNode) -> Option<VarId> {
+    fn resolve_name(&mut self, node: &Node<'_>) -> Option<VarId> {
         let token = names(node).next()?;
-        let name = name_text(&token);
+        let name = name_of(&token);
         let var = self.lookup(&name);
         match var {
             Some(var) => self.reference(var, token.text_range(), false),
@@ -205,7 +207,7 @@ impl Cx {
 
     // --- Writing ---------------------------------------------------------------
 
-    fn merge(&mut self, node: &SyntaxNode) -> ClauseKind {
+    fn merge(&mut self, node: &Node<'_>) -> ClauseKind {
         let pattern = self.merge_pattern(node);
         let (mut on_create, mut on_match) = (Vec::new(), Vec::new());
         for action in children(node, K::MERGE_ACTION) {
@@ -224,12 +226,12 @@ impl Cx {
         }
     }
 
-    fn set_items(&mut self, node: &SyntaxNode) -> Vec<SetItem> {
+    fn set_items(&mut self, node: &Node<'_>) -> Vec<SetItem> {
         let items = children(node, K::SET_ITEM);
         items.filter_map(|item| self.set_item(&item)).collect()
     }
 
-    fn set_item(&mut self, item: &SyntaxNode) -> Option<SetItem> {
+    fn set_item(&mut self, item: &Node<'_>) -> Option<SetItem> {
         let mut parts = exprs(item);
         let target = parts.next()?;
         if let Some(labels) = child(item, K::LABEL_EXPR) {
@@ -254,7 +256,7 @@ impl Cx {
         })
     }
 
-    fn remove_items(&mut self, node: &SyntaxNode) -> Vec<RemoveItem> {
+    fn remove_items(&mut self, node: &Node<'_>) -> Vec<RemoveItem> {
         let mut out = Vec::new();
         for item in children(node, K::REMOVE_ITEM) {
             let Some(target) = exprs(&item).next() else {
@@ -278,10 +280,10 @@ impl Cx {
     }
 
     /// Split `a.b.key` or `a[key]` into element and property.
-    fn property_target(&mut self, node: &SyntaxNode) -> Option<(Expr, PropertyKey)> {
+    fn property_target(&mut self, node: &Node<'_>) -> Option<(Expr, PropertyKey)> {
         match node.kind() {
             K::PROP_ACCESS_EXPR => {
-                let key = names(node).last().map(|t| name_text(&t))?;
+                let key = names(node).last().map(|t| name_of(&t))?;
                 Some((self.expr_child(node), PropertyKey::Name(key)))
             }
             K::SUBSCRIPT_EXPR => {
@@ -298,10 +300,10 @@ impl Cx {
 
     /// `SELECT … FROM … WHERE …` runs its parts in the order `FROM`,
     /// `WHERE`, `SELECT`, so it lowers to those clauses.
-    fn select(&mut self, node: &SyntaxNode, out: &mut Vec<Clause>) -> Vec<Column> {
+    fn select(&mut self, node: &Node<'_>, out: &mut Vec<Clause>) -> Vec<Column> {
         let body = child(node, K::RETURN_BODY);
         let source = body.as_ref().and_then(|b| child(b, K::SELECT_SOURCE));
-        for part in source.iter().flat_map(SyntaxNode::children) {
+        for part in source.iter().flat_map(Node::children) {
             let at = part.text_range();
             match part.kind() {
                 K::MATCH_CLAUSE
@@ -352,10 +354,10 @@ fn is_write(kind: K) -> bool {
 }
 
 /// Labels of `:A:B`, `IS A&B`.
-pub(super) fn label_names(node: &SyntaxNode) -> Vec<smol_str::SmolStr> {
+pub(super) fn label_names(node: &Node<'_>) -> Vec<smol_str::SmolStr> {
     tokens(node)
         .skip(1)
         .filter(|t| is_name(t.kind()))
-        .map(|t| name_text(&t))
+        .map(|t| name_of(&t))
         .collect()
 }

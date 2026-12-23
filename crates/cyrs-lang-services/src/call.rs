@@ -141,10 +141,10 @@ pub fn signature_help(
 /// The dotted name before a parenthesis, and whether it follows `CALL`.
 fn callee(paren: &SyntaxToken) -> Option<(String, bool)> {
     let mut last = previous(paren).filter(|t| is_name(t.kind()))?;
-    let mut parts = vec![name_text(&last)];
+    let mut parts = vec![name_text(last.kind(), last.text())];
     while let Some(dot) = previous(&last).filter(|t| t.kind() == K::DOT) {
         last = previous(&dot).filter(|t| is_name(t.kind()))?;
-        parts.push(name_text(&last));
+        parts.push(name_text(last.kind(), last.text()));
     }
     parts.reverse();
     let after_call = previous(&last).is_some_and(|t| t.kind() == K::CALL_KW);

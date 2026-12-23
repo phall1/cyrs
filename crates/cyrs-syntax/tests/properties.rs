@@ -170,3 +170,38 @@ fn regression_unclosed_string() {
     let _ = parse(s);
     assert_eq!(parse(s).syntax().to_string(), s);
 }
+
+/// Kind, place and text of all nodes and tokens, by either way to read a tree.
+fn read_both_ways(src: &str) {
+    let parsed = parse(src);
+    let from_top: Vec<_> = parsed
+        .root()
+        .descendants()
+        .flat_map(|node| {
+            let tokens = node
+                .tokens()
+                .map(|t| (t.kind(), t.text_range(), t.text().to_owned()));
+            std::iter::once((node.kind(), node.text_range(), node.text())).chain(tokens)
+        })
+        .collect();
+    let with_parents: Vec<_> = parsed
+        .syntax()
+        .descendants()
+        .flat_map(|node| {
+            let tokens = node
+                .children_with_tokens()
+                .filter_map(cyrs_syntax::SyntaxElement::into_token);
+            let tokens = tokens.map(|t| (t.kind(), t.text_range(), t.text().to_owned()));
+            let node = (node.kind(), node.text_range(), node.text().to_string());
+            std::iter::once(node).chain(tokens.collect::<Vec<_>>())
+        })
+        .collect();
+    assert_eq!(from_top, with_parents);
+}
+
+proptest! {
+    #[test]
+    fn both_ways_to_read_a_tree_agree(src in prop_oneof![cypher_like(), cypher_fragments()]) {
+        read_both_ways(&src);
+    }
+}
