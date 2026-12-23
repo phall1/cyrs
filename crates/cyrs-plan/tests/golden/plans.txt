@@ -396,7 +396,7 @@ Return a#3 AS a, b#4 AS b, c, d, e, f, g, h, i, j, k
 MATCH (n) RETURN n.x - 1 / 2 % 3 ^ 4 AS a, 'a' || 'b' <> 'c' AS b, n.x <= 1 OR n.x >= 2 XOR n.x < 3 AS c, n.x IN [1, 2] AS d, n.s STARTS WITH 'a' AS e, n.s ENDS WITH 'b' AS f, n.s CONTAINS 'c' AS g, n.s =~ 'd' AS h, -n.x AS i, NOT n.b AS j
 ----
 NodeScan n
-Project n.x - ((1 / 2) % (3 ^ 4)) AS a, ('a' || 'b') <> 'c' AS b, (n.x <= 1) OR ((n.x >= 2) XOR (n.x < 3)) AS c, n.x IN [1, 2] AS d, n.s STARTS WITH 'a' AS e, n.s ENDS WITH 'b' AS f, n.s CONTAINS 'c' AS g, n.s =~ 'd' AS h, -n.x AS i, NOT n.b AS j
+Project n.x - ((1 / 2) % (3 ^ 4)) AS a, ('a' || 'b') <> 'c' AS b, ((n.x <= 1) OR (n.x >= 2)) XOR (n.x < 3) AS c, n.x IN [1, 2] AS d, n.s STARTS WITH 'a' AS e, n.s ENDS WITH 'b' AS f, n.s CONTAINS 'c' AS g, n.s =~ 'd' AS h, -n.x AS i, NOT n.b AS j
 Return a, b, c, d, e, f, g, h, i, j
 ====
 MATCH (n) RETURN n.l[0] AS a, n.l[1..2] AS b, n.l[..2] AS c, n.l[1..] AS d, n {.a, .*, b: 1} AS e, any(x IN n.l WHERE x > 1) AS f, [x IN n.l WHERE x > 1 | x * 2] AS g, CASE n.x WHEN 1 THEN 'a' ELSE 'b' END AS i, CASE WHEN n.b THEN 1 END AS j, CAST(n.x AS STRING) AS k, LET y = n.x IN y + y END AS l
@@ -555,3 +555,10 @@ Extend n.a AS a
 Aggregate by a: count(*) AS #6, sum(n.x) AS #7, max(n.x) AS #8
 Project a, CASE a WHEN _ = 1 THEN #6 ELSE a END AS b, [a, #7][0..a] AS c, LET a AS k IN k + #8 END AS d
 Return a, b, c, d
+====
+// GQL reads OR and XOR from left to right
+MATCH (n) RETURN n.a OR n.b XOR n.c AS a, n.a OR n.b XOR n.c XOR n.d OR n.e OR n.f AS b, n.a AND n.b OR n.c XOR n.d AND n.e AS c, n.a OR (n.b XOR n.c) AS d, n.a XOR n.b OR n.c AS e
+----
+NodeScan n
+Project (n.a OR n.b) XOR n.c AS a, ((((n.a OR n.b) XOR n.c) XOR n.d) OR n.e) OR n.f AS b, ((n.a AND n.b) OR n.c) XOR (n.d AND n.e) AS c, n.a OR (n.b XOR n.c) AS d, (n.a XOR n.b) OR n.c AS e
+Return a, b, c, d, e

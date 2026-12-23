@@ -25,7 +25,7 @@ pub struct Outcome {
 pub fn run(query: &str, dialect: DialectMode, schema: Option<&dyn SchemaProvider>) -> Outcome {
     let parse = parse(query);
     assert_eq!(parse.syntax().to_string(), query, "the tree is lossless");
-    let program = cyrs_hir::lower(&parse);
+    let program = cyrs_hir::lower(&parse, dialect);
     let options = SemaOptions {
         dialect,
         ..SemaOptions::default()

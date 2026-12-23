@@ -21,6 +21,12 @@ const UNDETECTABLE: [(&str, &str); 1] = [(
     "a standalone CALL takes its arguments from the parameters, which arrive with the request",
 )];
 
+/// Scenarios about `a OR b XOR c`, which GQL groups the other way.
+const OTHER_IN_GQL: [&str; 2] = [
+    "expressions/precedence/Precedence1[1]",
+    "expressions/precedence/Precedence1[14]",
+];
+
 /// The procedures of one scenario; it declares no labels or properties.
 struct Procedures(Vec<ProcedureSignature>);
 
@@ -314,7 +320,7 @@ fn queries_give_the_right_result_in_gql() {
 }
 
 /// Every scenario of the TCK gives the result and the side effects that it
-/// should, unless it needs a calendar.
+/// should. In GQL, [`OTHER_IN_GQL`] must not.
 fn results(dialect: DialectMode) {
     let mut failures = Vec::new();
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
@@ -325,7 +331,11 @@ fn results(dialect: DialectMode) {
         let result = scenario.steps.iter().try_for_each(|step| {
             verify(step, dialect, &schema, &mut world).map_err(|error| (step.query.clone(), error))
         });
+        let is_other =
+            dialect == DialectMode::GqlAligned && OTHER_IN_GQL.contains(&scenario.id.as_str());
         match result {
+            Err((_, Error::Failed(_))) if is_other => passed += 1,
+            Ok(()) if is_other => failures.push(format!("{} is as in openCypher", scenario.id)),
             Ok(()) => passed += 1,
             Err((_, Error::Unsupported(what))) => *unsupported.entry(what).or_default() += 1,
             Err((query, Error::Failed(why))) => {
@@ -333,11 +343,9 @@ fn results(dialect: DialectMode) {
             }
         }
     }
-    println!("{passed} passed; not supported: {unsupported:#?}");
-    let is_temporal =
-        |what: &String| what.contains("time") || what.contains("dat") || what.contains("duration");
-    assert!(unsupported.keys().all(is_temporal), "{unsupported:#?}");
-    assert!(passed > 2800, "only {passed} passed; is the corpus there?");
+    println!("{passed} passed");
+    assert!(unsupported.is_empty(), "not supported: {unsupported:#?}");
+    assert!(passed > 3800, "only {passed} passed; is the corpus there?");
     assert!(
         failures.is_empty(),
         "wrong results:\n{}",

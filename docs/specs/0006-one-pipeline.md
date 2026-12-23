@@ -26,8 +26,12 @@ their way.
    than comparisons, and `^` is left-associative, as the TCK has it.
    `IS TRUE`, `IS FALSE` and `IS UNKNOWN` test a whole comparison.
 4. **Contradictions.** `a OR b XOR c` is `a OR (b XOR c)` in openCypher and
-   `(a OR b) XOR c` in GQL. The meaning of a query must not depend on the
-   dialect, so it is always the former, and `GqlAligned` warns (`E4025`).
+   `(a OR b) XOR c` in GQL. This is the one thing whose meaning depends on the
+   dialect; lowering decides it, and `GqlAligned` warns (`E4025`).
+   **Ambiguity.** Where a word or bracket has two readings, the parser takes
+   the likely one. If the text up to the next `;` then has an error, it tries
+   the other readings from the error backwards, and keeps what gets rid of all
+   errors. The work for this is bounded.
 5. **Limits.** Nesting deeper than 128 is an error (`E0023`), and so are chains
    of more than about 500 operators, except of `AND`, `OR` and `XOR`, which may be
    thousands long. Every layer may recurse within these limits.

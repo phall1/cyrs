@@ -5,7 +5,8 @@
 //! means; an executor decides how to run it.
 //!
 //! ```
-//! let program = cyrs_hir::lower(&cyrs_syntax::parse("MATCH (n:Person) RETURN n.name"));
+//! let parse = cyrs_syntax::parse("MATCH (n:Person) RETURN n.name");
+//! let program = cyrs_hir::lower(&parse, Default::default());
 //! let plan = cyrs_plan::plan(&program).unwrap();
 //! assert_eq!(
 //!     plan.to_string(),

@@ -4,10 +4,11 @@
 //!
 //! It does what the documentation of each operator says and nothing clever:
 //! every operator makes all its rows before the next one starts. What needs a
-//! calendar, a catalog or regular expressions is [`Error::Unsupported`].
+//! catalog or regular expressions is [`Error::Unsupported`].
 
 mod expr;
 mod functions;
+mod temporal;
 pub mod value;
 
 use std::collections::{BTreeMap, HashMap};
@@ -35,7 +36,7 @@ fn fail<T>(why: impl Into<String>) -> Result<T> {
     Err(Error::Failed(why.into()))
 }
 
-fn unsupported<T>(what: &str) -> Result<T> {
+fn unsupported<T>(what: impl Into<String>) -> Result<T> {
     Err(Error::Unsupported(what.into()))
 }
 
@@ -923,7 +924,12 @@ fn store(props: &mut BTreeMap<SmolStr, Value>, key: &SmolStr, value: Value) -> R
     let is_plain = |v: &Value| {
         matches!(
             v,
-            Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_)
+            Value::Bool(_)
+                | Value::Int(_)
+                | Value::Float(_)
+                | Value::String(_)
+                | Value::Moment(_)
+                | Value::Duration(_)
         )
     };
     match value {

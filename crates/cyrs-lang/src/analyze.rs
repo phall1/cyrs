@@ -47,7 +47,7 @@ pub struct Analysis {
 #[must_use]
 pub fn analyze(source: &str, options: &AnalyzeOptions<'_>) -> Analysis {
     let parse = cyrs_syntax::parse(source);
-    let program = cyrs_hir::lower(&parse);
+    let program = cyrs_hir::lower(&parse, options.dialect);
     let sema = SemaOptions {
         dialect: options.dialect,
         ..SemaOptions::default()

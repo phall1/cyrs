@@ -12,7 +12,7 @@
 //!
 //! ```
 //! let parse = cyrs_syntax::parse("MATCH (n:Person) RETURN n.name AS name");
-//! let program = cyrs_hir::lower(&parse);
+//! let program = cyrs_hir::lower(&parse, Default::default());
 //! assert!(program.errors.is_empty());
 //! let query = program.queries().next().unwrap();
 //! assert_eq!(query.columns()[0].name, "name");

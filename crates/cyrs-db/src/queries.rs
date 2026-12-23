@@ -44,7 +44,10 @@ pub fn parse(db: &dyn salsa::Database, source: Source) -> Arc<Parse> {
 
 #[salsa::tracked(no_eq, lru = 256, returns(clone))]
 pub fn program(db: &dyn salsa::Database, source: Source) -> Arc<Program> {
-    Arc::new(cyrs_hir::lower(&parse(db, source)))
+    Arc::new(cyrs_hir::lower(
+        &parse(db, source),
+        source.options(db).dialect,
+    ))
 }
 
 #[salsa::tracked(no_eq, lru = 256, returns(clone))]

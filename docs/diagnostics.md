@@ -189,7 +189,7 @@ This page is generated from [`codes.rs`](../crates/cyrs-diag/src/codes.rs) by
 | `E4021` | `CREATE GRAPH` and the like, which openCypher does not have. |
 | `E4023` | Labels that the schema says no node can have together. |
 | `E4024` | GQL syntax that openCypher does not have. |
-| `E4025` | `a OR b XOR c`, which GQL and openCypher group differently. A warning; we follow openCypher. |
+| `E4025` | `a OR b XOR c`, which GQL and openCypher group differently. A warning: the dialect decides. |
 
 ## Types
 

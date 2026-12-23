@@ -5,12 +5,15 @@ use std::cmp::Ordering;
 use smol_str::{SmolStr, format_smolstr};
 
 use super::value::{Graph, Value};
-use super::{Error, Result, fail, unsupported};
+use super::{Error, Result, fail, temporal, unsupported};
 
 use Value::{Bool, Float, Int, List, Null, String as Str};
 
 /// A function without `DISTINCT`, given its name in lower case.
 pub(super) fn call(graph: &Graph, name: &str, args: &[Value]) -> Result<Value> {
+    if let Some(result) = temporal::call(name, args) {
+        return result;
+    }
     let elements = |list: &[Value], edges: bool| {
         let is_edge = |v: &&Value| matches!(v, Value::Edge(_)) == edges;
         List(list.iter().filter(is_edge).cloned().collect())
@@ -79,6 +82,7 @@ pub(super) fn call(graph: &Graph, name: &str, args: &[Value]) -> Result<Value> {
         ("range", [Int(from), Int(to), Int(step)]) => range(*from, *to, *step)?,
         ("tointeger" | "tofloat" | "tostring" | "toboolean", [v]) => convert(name, v)?,
         ("abs", [Int(i)]) => Int(i.abs()),
+        ("abs", [Value::Duration(d)]) => Value::Duration(d.abs()),
         ("sign", [v]) => Int(number(v)?.partial_cmp(&0.0).map_or(0, |o| o as i64)),
         ("mod", [a, b]) => super::expr::arithmetic(cyrs_plan::BinaryOp::Mod, a, b)?,
         ("power", [a, b]) => Float(number(a)?.powf(number(b)?)),
@@ -93,8 +97,7 @@ pub(super) fn call(graph: &Graph, name: &str, args: &[Value]) -> Result<Value> {
 
 /// Whether a wrong argument is an error of the query, not of this module.
 fn is_known(name: &str) -> bool {
-    let temporal = ["date", "time", "duration", "timestamp"];
-    !temporal.iter().any(|word| name.contains(word)) && !name.contains('.')
+    !name.contains('.')
 }
 
 fn end(graph: &Graph, edge: usize, pick: impl Fn((usize, usize)) -> usize) -> Value {
@@ -205,6 +208,8 @@ pub(super) fn convert(name: &str, value: &Value) -> Result<Value> {
         ("tostring", Int(i)) => Str(format_smolstr!("{i}")),
         ("tostring", Float(f)) => Str(format_smolstr!("{f:?}")),
         ("tostring", Bool(b)) => Str(format_smolstr!("{b}")),
+        ("tostring", Value::Moment(moment)) => Str(format_smolstr!("{moment}")),
+        ("tostring", Value::Duration(duration)) => Str(format_smolstr!("{duration}")),
         ("toboolean", Str(s)) => s.trim().to_lowercase().parse().map_or(Null, Bool),
         _ => return fail(format!("{name} of {value:?}")),
     })

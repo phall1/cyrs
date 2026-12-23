@@ -1,7 +1,7 @@
 //! Catalog statements and object references (GQL §12, §17, §18).
 
 use crate::SyntaxKind::*;
-use crate::parser::{Parser, syntax_codes as sc};
+use crate::parser::{Parser, Reading, syntax_codes as sc};
 
 use super::{expression, program, types};
 
@@ -72,7 +72,7 @@ fn at_graph_type(p: &Parser<'_>, create: bool) -> bool {
     let typed = types::nth_annotation(p, 1, GRAPH_KW)
         || (create && !schema && ends(p, after_dots(p, 2)))
         || (create && p.nth(1) == SUBST_PARAM && ends(p, 2));
-    p.at(TYPE_KW) && named && !typed
+    p.at(TYPE_KW) && p.choose(0, Reading::GraphType, named && !typed)
 }
 
 /// Where the dotted names end that go on `n` tokens ahead.
@@ -113,8 +113,8 @@ fn graph_definition(p: &mut Parser<'_>) {
     if p.at(LIKE_KW) {
         graph_source(p);
     } else if matches!(p.current(), DOUBLE_COLON | TYPED_KW | ANY_KW | L_BRACE)
-        || at_reference(p)
         || p.at(GRAPH_KW)
+        || (at_reference(p) && p.choose(0, Reading::TypeName, true))
     {
         graph_type_ref(p);
     }
@@ -276,7 +276,7 @@ fn reference_path(p: &mut Parser<'_>) {
         } else {
             p.context.in_object && nth_operand(p, 1)
         };
-        let named = nth_segment(p, 1) && !ends;
+        let named = nth_segment(p, 1) && p.choose(1, Reading::PathName, !ends);
         if !named && !is_root {
             // `$$t / 2` is a division.
             let next = p.nth(1);
@@ -304,7 +304,8 @@ fn reference_path(p: &mut Parser<'_>) {
         program::binding_keywords(p, 0).is_some() || (p.context.in_object && nth_operand(p, 0));
     // `CREATE GRAPH ./g t` and `CREATE GRAPH /s/g t`: `t` is its type.
     let is_type = !absolute || (p.context.in_create && ends(p, after_dots(p, 1)));
-    if nth_segment(p, 0) && !done && !(segments > 0 && is_type) {
+    let likely = !done && (segments == 0 || !is_type);
+    if nth_segment(p, 0) && p.choose(0, Reading::PathName, likely) {
         p.bump_any();
     }
     dotted_names(p);

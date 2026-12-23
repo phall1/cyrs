@@ -16,7 +16,7 @@ be 0.2.0. Why, and what of the specs no longer holds, is in
   diagnostics, program, types and plan.
 - **`cyrs-ast` is gone.** Use `cyrs-hir` for what a query says, or the tree of
   `cyrs-syntax` for how it is written.
-- **HIR:** `cyrs_hir::lower(&parse)` returns a `Program`, for any number of
+- **HIR:** `cyrs_hir::lower(&parse, dialect)` returns a `Program`, for any number of
   statements. It holds all variables, scopes and references.
 - **Plans** are one list of operators per statement in place of the read and
   write trees: `cyrs_plan::plan(&program)`. As JSON they have `version` 2.
@@ -47,6 +47,8 @@ be 0.2.0. Why, and what of the specs no longer holds, is in
 - Every statement of a file is checked, not only the first, and errors in names
   and types are reported where they are, not at the start of the file.
 - Constructs that were parsed and then dropped are planned or reported.
+- `a OR b XOR c` is `(a OR b) XOR c` in GQL. It stays `a OR (b XOR c)` in
+  openCypher.
 - `IN`, `IS NULL`, `STARTS WITH` and the like bind tighter than `=`, and `^` is
   left-associative.
 - The formatter changed the meaning of some queries, and ignored its options.

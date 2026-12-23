@@ -1,7 +1,7 @@
 //! Query and data-modifying clauses (spec 0001 §4.3; GQL §13-16).
 
 use crate::SyntaxKind::{self, *};
-use crate::parser::{Parser, TokenSet, syntax_codes as sc};
+use crate::parser::{Parser, Reading, TokenSet, syntax_codes as sc};
 
 use super::pattern::{self, PatternContext};
 use super::{catalog, expression, program, types};
@@ -107,7 +107,7 @@ pub(crate) fn graph_pattern(p: &mut Parser<'_>) {
         let end = p.after_group(1).unwrap_or(1);
         !pattern::nth_pattern_start(p, 1) || (p.nth(1) == L_PAREN && p.nth(end) == MATCH_KW)
     };
-    while p.at(COMMA) && !(p.context.in_from && source_follows(p)) {
+    while p.at(COMMA) && !(p.context.in_from && p.choose(0, Reading::Source, source_follows(p))) {
         p.bump(COMMA);
         pattern::pattern(p, PatternContext::Match);
     }
@@ -353,7 +353,8 @@ pub(crate) fn yield_clause(p: &mut Parser<'_>) {
             );
             !named || more || (p.nth(1) == VARIABLE_KW && p.nth_name(2))
         };
-        while p.at(COMMA) && !(p.context.in_from && source_follows(p)) {
+        while p.at(COMMA) && !(p.context.in_from && p.choose(0, Reading::Source, source_follows(p)))
+        {
             p.bump(COMMA);
             yield_item(p);
         }
@@ -627,7 +628,8 @@ fn select_source(p: &mut Parser<'_>) {
     p.bump(FROM_KW);
     p.context.in_from = true;
     p.comma_list(|p| {
-        if !p.at(L_BRACE) || p.nth(1) == R_BRACE {
+        // `FROM {} MATCH …` and `FROM {a: b} MATCH …` have a record.
+        if !p.at(L_BRACE) || p.nth(1) == R_BRACE || p.nth(2) == COLON {
             catalog::object_ref(p);
         }
         match p.current() {

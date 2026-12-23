@@ -1,7 +1,7 @@
 //! Value types and graph types (GQL §18).
 
 use crate::SyntaxKind::*;
-use crate::parser::{CompletedMarker, Parser, syntax_codes as sc};
+use crate::parser::{CompletedMarker, Parser, Reading, syntax_codes as sc};
 
 use super::expression;
 
@@ -103,7 +103,7 @@ fn type_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             let is_query = p.context.in_definition
                 && expression::block_follows(p, 0)
                 && expression::ends_statement(p, 0);
-            if p.at(L_BRACE) && !is_query {
+            if p.at(L_BRACE) && p.choose(0, Reading::TypeBody, !is_query) {
                 fields(p);
             }
             RECORD_TYPE
@@ -281,10 +281,14 @@ fn not_null(p: &mut Parser<'_>) {
 
 /// `LIST<T>`, and not the comparison in `x IS TYPED LIST < y`.
 fn opens_angle(p: &Parser<'_>) -> bool {
+    p.at(LT) && p.choose(0, Reading::Angle, angle_is_likely(p))
+}
+
+fn angle_is_likely(p: &Parser<'_>) -> bool {
     let typed =
         p.nth(1) == ANY_KW || nth_annotation(p, 1, VALUE_KW) || matches!(p.nth(2), GT | EOF);
     let (mut at, mut depth) = (1, 1);
-    while p.at(LT) && typed && depth > 0 {
+    while typed && depth > 0 {
         at = match p.nth(at) {
             L_PAREN | L_BRACE | L_BRACK => match p.after_group(at) {
                 Some(after) => after,
@@ -434,7 +438,8 @@ fn element_type(p: &mut Parser<'_>) -> crate::SyntaxKind {
         EDGE_TYPE
     } else {
         // Not in `CAST(x IS TYPED NODE AS ANY)`.
-        if p.nth(1) != ANY_KW && p.eat(AS_KW) {
+        let named = p.at(AS_KW) && p.choose(0, Reading::TypeAlias, p.nth(1) != ANY_KW);
+        if named && p.eat(AS_KW) {
             p.name(sc::EXPECTED_IDENT_AFTER_AS, "expected alias after AS");
         }
         NODE_TYPE
@@ -522,6 +527,7 @@ fn at_connecting(p: &Parser<'_>) -> bool {
 fn at_type_name(p: &Parser<'_>) -> bool {
     (p.nth_free_name(0) || p.nth_double_quoted(0))
         && (!nth_label_phrase(p, 0) || nth_label_phrase(p, 1))
+        && p.choose(0, Reading::TypeName, true)
 }
 
 fn nth_label_phrase(p: &Parser<'_>, n: usize) -> bool {
@@ -534,7 +540,8 @@ fn nth_label_phrase(p: &Parser<'_>, n: usize) -> bool {
         || (matches!(p.nth(n), LABEL_KW | LABELS_KW)
             && p.nth(n + 1) != IMPLIES_KW
             && (p.nth(n + 1), p.nth(n + 2)) != (CONNECTING_KW, L_PAREN)
-            && (p.nth_name(n + 1) || p.nth_double_quoted(n + 1)))
+            && (p.nth_name(n + 1) || p.nth_double_quoted(n + 1))
+            && p.choose(n, Reading::TypeBody, true))
 }
 
 /// `labels? (IMPLIES labels?)? properties?`
@@ -546,7 +553,7 @@ fn type_filler(p: &mut Parser<'_>) {
         p.bump_keyword();
         label_phrase(p);
     }
-    if p.at(L_BRACE) {
+    if p.at(L_BRACE) && p.choose(0, Reading::TypeBody, true) {
         fields(p);
     }
     if p.position() == before {

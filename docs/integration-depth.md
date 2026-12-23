@@ -34,10 +34,10 @@ assert_eq!(label.unwrap().text(), ":Person");
 `cyrs-hir` adds meaning. Variables are identities, not names.
 
 ```rust
-use cyrs_hir::VarKind;
+use cyrs_hir::{DialectMode, VarKind};
 
 let parsed = cyrs_syntax::parse("MATCH (a)-[r]->(b) RETURN b");
-let program = cyrs_hir::lower(&parsed);
+let program = cyrs_hir::lower(&parsed, DialectMode::GqlAligned);
 let edges = program.vars.iter().filter(|var| var.kind == VarKind::Edge);
 assert_eq!(edges.map(|var| var.name.as_str()).collect::<Vec<_>>(), ["r"]);
 ```

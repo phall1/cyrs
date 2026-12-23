@@ -4,6 +4,8 @@
 
 use std::time::{Duration, Instant};
 
+use cyrs_hir::DialectMode;
+
 /// Four times the input may take this many times as long. Linear is 4, and
 /// quadratic 16; the rest is for caches and noise.
 const LIMIT: f64 = 8.0;
@@ -73,11 +75,14 @@ fn times(text: &str) -> [(&'static str, Duration); 5] {
         parsed.errors().is_empty() || text.contains(" ) "),
         "a shape is invalid"
     );
-    let program = cyrs_hir::lower(&parsed);
+    let program = cyrs_hir::lower(&parsed, DialectMode::default());
     let options = cyrs_sema::SemaOptions::default();
     [
         ("parse", time(|| cyrs_syntax::parse(text))),
-        ("lower", time(|| cyrs_hir::lower(&parsed))),
+        (
+            "lower",
+            time(|| cyrs_hir::lower(&parsed, DialectMode::default())),
+        ),
         (
             "sema",
             time(|| cyrs_sema::analyse(&parsed, &program, None, &options)),

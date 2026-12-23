@@ -5,6 +5,18 @@ use smol_str::SmolStr;
 
 use crate::types::{GraphType, TypeRef};
 
+/// The language a query is written in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DialectMode {
+    /// GQL (ISO/IEC 39075:2024) together with the openCypher syntax it does
+    /// not have.
+    #[default]
+    GqlAligned,
+    /// openCypher 9 only.
+    OpenCypherV9,
+}
+
 /// Index into [`Program::vars`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

@@ -405,8 +405,8 @@ codes! {
     E4023 = 4023,
     /// GQL syntax that openCypher does not have.
     E4024 = 4024,
-    /// `a OR b XOR c`, which GQL and openCypher group differently. A warning; we
-    /// follow openCypher.
+    /// `a OR b XOR c`, which GQL and openCypher group differently. A warning: the
+    /// dialect decides.
     E4025 = 4025,
 
     // --- types ---

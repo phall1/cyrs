@@ -85,7 +85,8 @@ pub enum TypeKind {
     Unknown(SmolStr),
 }
 
-/// Bounds on the length of a string.
+/// Bounds on the length of a string. `CHAR` and `BINARY` without a length have
+/// length 1, as in SQL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Length {

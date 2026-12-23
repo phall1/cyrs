@@ -10,7 +10,7 @@ use smol_str::SmolStr;
 
 use super::functions::{self, int, number};
 use super::value::{Graph, Value, order_all};
-use super::{Result, Row, Run, fail, unsupported};
+use super::{Result, Row, Run, fail, temporal, unsupported};
 
 use Value::{Bool, Float, Int, List, Map, Null, String as Str};
 
@@ -371,7 +371,10 @@ fn constant(literal: &Literal) -> Result<Value> {
         Literal::Int(i) => Int(*i),
         Literal::Float(f) => Float(*f),
         Literal::String(s) => Str(s.clone()),
-        Literal::Bytes(_) | Literal::Decimal(_) | Literal::Temporal(..) => {
+        Literal::Temporal(kind, text) => {
+            temporal::literal(&format!("{kind:?}").to_lowercase(), text)?
+        }
+        Literal::Bytes(_) | Literal::Decimal(_) => {
             return unsupported("that literal");
         }
     })
@@ -391,6 +394,8 @@ fn property(graph: &Graph, base: &Value, key: &SmolStr) -> Result<Value> {
     let map = match base {
         Null => return Ok(Null),
         Map(map) => map,
+        Value::Moment(moment) => return Ok(moment.get(key).unwrap_or(Null)),
+        Value::Duration(duration) => return Ok(duration.get(key).unwrap_or(Null)),
         Value::Node(id) | Value::Edge(id) => &graph.live(*id)?.props,
         _ => return fail(format!("{base:?} has no properties")),
     };
@@ -449,6 +454,19 @@ pub(super) fn arithmetic(op: BinaryOp, a: &Value, b: &Value) -> Result<Value> {
     let int_result = |result: Option<i64>| result.map_or_else(|| fail("overflow"), |i| Ok(Int(i)));
     Ok(match (op, a, b) {
         (_, Null, _) | (_, _, Null) => Null,
+        (BinaryOp::Add, Value::Moment(m), Value::Duration(d))
+        | (BinaryOp::Add, Value::Duration(d), Value::Moment(m)) => Value::Moment(m.plus(d)?),
+        (BinaryOp::Sub, Value::Moment(m), Value::Duration(d)) => {
+            Value::Moment(m.plus(&d.negated())?)
+        }
+        (BinaryOp::Add, Value::Duration(a), Value::Duration(b)) => Value::Duration(a.plus(b)),
+        (BinaryOp::Sub, Value::Duration(a), Value::Duration(b)) => {
+            Value::Duration(a.plus(&b.negated()))
+        }
+        (BinaryOp::Mul, Value::Duration(d), n) | (BinaryOp::Mul, n, Value::Duration(d)) => {
+            Value::Duration(d.times(number(n)?))
+        }
+        (BinaryOp::Div, Value::Duration(d), n) => Value::Duration(d.times(1.0 / number(n)?)),
         (BinaryOp::Pow, a, b) => Float(number(a)?.powf(number(b)?)),
         (BinaryOp::Add, Int(a), Int(b)) => int_result(a.checked_add(*b))?,
         (BinaryOp::Sub, Int(a), Int(b)) => int_result(a.checked_sub(*b))?,

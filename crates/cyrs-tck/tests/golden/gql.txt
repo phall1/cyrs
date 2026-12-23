@@ -424,3 +424,36 @@ INSERT (a)-[r]->(b)~[s:A&B]~(c) RETURN r, s
 ----
 r | s
 [] | [:A:B]
+====
+// OR and XOR are equals in GQL, unlike in openCypher
+RETURN true OR true XOR true AS a, true OR (true XOR true) AS b, true XOR true OR true AS c, false OR true XOR true OR false XOR true AS d, true OR true XOR true AND true AS e, true OR true XOR false XOR true OR false AS f
+----
+a | b | c | d | e | f
+false | true | true | true | false | false
+====
+// Literals of dates, times and durations
+RETURN DATE '2024-02-29' AS d, TIME '12:30:00' AS t, TIME '12:30:00+02:00' AS z, DATETIME '2024-02-29T12:30:00' AS dt, TIMESTAMP '2024-02-29T12:30:00Z' AS ts, DURATION 'P1Y2M3DT4H' AS du
+----
+d | t | z | dt | ts | du
+'2024-02-29' | '12:30' | '12:30+02:00' | '2024-02-29T12:30' | '2024-02-29T12:30Z' | 'P1Y2M3DT4H'
+====
+RETURN DATE '2024-01-31' + DURATION 'P1M' AS end_of_month, DATE '2024-03-31' - DURATION 'P1M' AS back, DURATION 'P1D' * 3 AS three, ZONED_DATETIME('2024-02-29T23:00:00-02:00') = ZONED_DATETIME('2024-03-01T01:00:00Z') AS same, DATE '2024-01-01' < DATE '2024-01-02' AS before
+----
+end_of_month | back | three | same | before
+'2024-02-29' | '2024-02-29' | 'P3D' | true | true
+====
+RETURN DURATION_BETWEEN(DATE '2024-01-01', DATE '2025-03-04') AS d, DATE('2024-05-06') AS e, LOCAL_TIME('10:11:12') AS f, LOCAL_DATETIME({year: 2024, month: 5, day: 6}) AS g, ZONED_TIME('10:11:12+01:00') AS h
+----
+d | e | f | g | h
+'P1Y2M3D' | '2024-05-06' | '10:11:12' | '2024-05-06T00:00' | '10:11:12+01:00'
+====
+// A year and a month is not some number of days
+RETURN DURATION 'P1M' = DURATION 'P30D' AS a, DURATION 'PT24H' = DURATION 'P1D' AS b, DURATION 'P12M' = DURATION 'P1Y' AS c, ABS(DURATION 'P-1D') AS d
+----
+a | b | c | d
+false | false | true | 'P1D'
+====
+MATCH (p:Person) RETURN DURATION_BETWEEN(DATE '2024-01-01', DATE '2024-03-05') DAY TO SECOND AS days, DURATION_BETWEEN(DATE '2024-01-01', DATE '2024-03-05') YEAR TO MONTH AS months LIMIT 1
+----
+days | months
+'P64D' | 'P2M'

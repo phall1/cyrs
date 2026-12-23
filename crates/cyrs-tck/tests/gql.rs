@@ -61,11 +61,7 @@ fn every_production_is_accepted() {
 }
 
 /// Sentences of any shape, not only the shortest: productions nested in each
-/// other in ways that nobody would write down.
-///
-/// In a few millionths of all sentences a variable is called `TABLE`, `GRAPH`
-/// or `VALUE` and comes right before a clause that could go on with it, which
-/// the parser does. They are not among these.
+/// other in ways that nobody would write down. `CYRS_SENTENCES` sets how many.
 #[test]
 fn random_sentences_are_accepted() {
     let reference = Reference::gql();
@@ -94,8 +90,9 @@ fn random_sentences_are_accepted() {
         pipeline::format_problem(&text, &FormatOptions::default())
     };
     let mut failures = BTreeSet::new();
-    for n in 0..200_000 {
-        let mut choices: Vec<u8> = (0..n / 7 % 200).map(|_| random()).collect();
+    let count = std::env::var("CYRS_SENTENCES").map_or(200_000, |n| n.parse().expect("a number"));
+    for n in 0..count {
+        let mut choices: Vec<u8> = (0..n / 7 % 400).map(|_| random()).collect();
         let deep = n % 20 == 0;
         if error(&choices, deep).is_none() {
             continue;
@@ -140,7 +137,7 @@ fn reserved_words_agree_with_the_grammar() {
 
 /// What a sentence means, without where it says so.
 fn meaning(text: &str) -> String {
-    let program = cyrs_hir::lower(&cyrs_syntax::parse(text));
+    let program = cyrs_hir::lower(&cyrs_syntax::parse(text), DialectMode::GqlAligned);
     let errors: Vec<_> = program.errors.iter().map(|error| &error.kind).collect();
     let vars = program.vars.iter().map(|var| (&var.name, var.kind));
     let all = format!(
@@ -231,7 +228,7 @@ fn walkers_reach_every_expression() {
     }
 
     for sentence in covering_corpus(&Reference::gql()) {
-        let program = cyrs_hir::lower(&cyrs_syntax::parse(&sentence.text));
+        let program = cyrs_hir::lower(&cyrs_syntax::parse(&sentence.text), DialectMode::GqlAligned);
         let clauses = program
             .queries()
             .flat_map(|query| &query.parts)

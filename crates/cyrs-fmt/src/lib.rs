@@ -95,7 +95,7 @@ pub fn format_with(src: &str, options: &FormatOptions) -> Result<String, FormatE
     if let Some(error) = parse.errors().first() {
         return Err(FormatError::Syntax(error.clone()));
     }
-    let document = layout::layout(src, &parse.syntax(), options.keyword_casing);
+    let document = layout::layout(src, &parse, options.keyword_casing);
     Ok(print::print(&document, options))
 }
 

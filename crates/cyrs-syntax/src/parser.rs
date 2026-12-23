@@ -11,9 +11,9 @@
 //! the keyword; [`Parser::at_name`] sees the name. Whichever way the
 //! grammar consumes the token decides the kind recorded in the tree.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
-use rowan::{GreenNode, GreenNodeData, Language as _, NodeOrToken};
+use rowan::{GreenNode, Language as _, NodeOrToken};
 use text_size::{TextRange, TextSize};
 use thiserror::Error;
 
@@ -24,6 +24,7 @@ use crate::{Lang, SyntaxKind, SyntaxNode, builder};
 #[derive(Debug, Clone)]
 pub struct Parse {
     green: GreenNode,
+    trivia: Vec<TextRange>,
     errors: Vec<SyntaxError>,
 }
 
@@ -48,32 +49,58 @@ impl Parse {
 
     /// Runs of whitespace and comments, in source order.
     #[must_use]
-    pub fn trivia(&self) -> Vec<TextRange> {
-        fn walk(node: &GreenNodeData, mut at: TextSize, out: &mut Vec<TextRange>) -> TextSize {
-            for child in node.children() {
-                let token = match child {
-                    NodeOrToken::Node(node) => {
-                        at = walk(node, at, out);
-                        continue;
-                    }
-                    NodeOrToken::Token(token) => token,
-                };
-                let range = TextRange::at(at, token.text_len());
-                at = range.end();
-                if !Lang::kind_from_raw(token.kind()).is_trivia() {
-                    continue;
+    pub fn trivia(&self) -> &[TextRange] {
+        &self.trivia
+    }
+
+    /// Visits the tree in source order. Cheaper than a cursor, which is an
+    /// allocation for each node and token.
+    pub fn walk(&self, mut visit: impl FnMut(Step)) {
+        let kind = Lang::kind_from_raw;
+        visit(Step::Enter(kind(self.green.kind())));
+        let mut open = vec![self.green.children()];
+        let mut at = TextSize::new(0);
+        while let Some(children) = open.last_mut() {
+            match children.next() {
+                Some(NodeOrToken::Node(node)) => {
+                    visit(Step::Enter(kind(node.kind())));
+                    open.push(node.children());
                 }
-                match out.last_mut() {
-                    Some(last) if last.end() == range.start() => *last = last.cover(range),
-                    _ => out.push(range),
+                Some(NodeOrToken::Token(token)) => {
+                    let range = TextRange::at(at, token.text_len());
+                    at = range.end();
+                    visit(Step::Token(kind(token.kind()), range));
+                }
+                None => {
+                    visit(Step::Leave);
+                    open.pop();
                 }
             }
-            at
         }
-        let mut out = Vec::new();
-        walk(&self.green, TextSize::new(0), &mut out);
-        out
     }
+}
+
+/// One step of [`Parse::walk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// A node begins.
+    Enter(SyntaxKind),
+    /// A token, which can be trivia.
+    Token(SyntaxKind, TextRange),
+    /// The last node that began ends.
+    Leave,
+}
+
+/// Runs of trivia among the tokens of a text.
+fn trivia(tokens: &[LexToken]) -> Vec<TextRange> {
+    let mut out: Vec<TextRange> = Vec::with_capacity(tokens.len() / 2);
+    for token in tokens.iter().filter(|token| token.kind.is_trivia()) {
+        match out.last_mut() {
+            Some(last) if last.end() == token.range.start() => *last = last.cover(token.range),
+            _ => out.push(token.range),
+        }
+    }
+    out
 }
 
 /// Parse `src` into a lossless tree.
@@ -95,6 +122,7 @@ pub fn parse(src: &str) -> Parse {
     errors.sort_by_key(|e| e.offset);
     Parse {
         green: builder::build(src, &tokens, events),
+        trivia: trivia(&tokens),
         errors,
     }
 }
@@ -179,9 +207,52 @@ pub(crate) struct Parser<'a> {
     skipped: Vec<LexToken>,
     /// See [`Self::after_group`]; filled on first use.
     groups: OnceCell<Vec<u32>>,
+    /// Decisions taken since the start of the segment, see [`Self::choose`].
+    choices: RefCell<Vec<Choice>>,
+    /// Those of them to take the other way.
+    flipped: Vec<Choice>,
+    /// Token index of the first error of the segment.
+    first_error: Option<usize>,
+    /// Tokens that may still be parsed again, see [`Self::segment`].
+    retry_budget: usize,
     /// See [`Context`].
     pub(crate) context: Context,
 }
+
+/// A decision about the token at an index.
+type Choice = (usize, Reading);
+
+/// What a word or bracket is taken for where GQL allows two readings, and
+/// only text far behind it can tell which: `TABLE`, `VALUE`, `TYPE` and most
+/// other words of the language are also names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Reading {
+    /// `VALUE a …` defines a variable.
+    Definition,
+    /// `GRAPH a` and `TABLE a` refer to an object.
+    Object,
+    /// `{` opens a query.
+    Block,
+    /// `(a)` in front of an edge is a node.
+    Pattern,
+    /// `TYPE` in `CREATE GRAPH TYPE` is a keyword.
+    GraphType,
+    /// The name belongs to the path in front of it.
+    PathName,
+    /// `<` opens the type of an element.
+    Angle,
+    /// `{` or `LABEL a` belongs to the type in front of it.
+    TypeBody,
+    /// The word names a type: `NODE a`, `CREATE GRAPH g a`.
+    TypeName,
+    /// `AS a` names the type in front of it.
+    TypeAlias,
+    /// The comma in `FROM g MATCH (a), …` starts another source.
+    Source,
+}
+
+/// Tokens parsed again at most, for a file.
+const RETRY_BUDGET: usize = 1 << 18;
 
 /// What surrounds the current token. Brackets start afresh.
 #[derive(Debug, Clone, Copy, Default)]
@@ -221,6 +292,10 @@ impl<'a> Parser<'a> {
             height: 0,
             skipped: Vec::new(),
             groups: OnceCell::new(),
+            choices: RefCell::default(),
+            flipped: Vec::new(),
+            first_error: None,
+            retry_budget: RETRY_BUDGET,
             context: Context::default(),
         }
     }
@@ -431,6 +506,7 @@ impl<'a> Parser<'a> {
             return;
         }
         self.error_pos = Some(self.pos);
+        self.first_error.get_or_insert(self.pos);
         let offset = match (self.tokens.get(self.pos), self.tokens.last()) {
             (Some(token), _) => token.range.start(),
             (None, Some(last)) => last.range.end(),
@@ -453,6 +529,75 @@ impl<'a> Parser<'a> {
             self.bump_any();
         }
         m.complete(self, SyntaxKind::ERROR);
+    }
+
+    // --- Choices ------------------------------------------------------
+
+    /// Whether the token `n` ahead has this reading: `likely`, unless the
+    /// text turned out to be wrong that way.
+    pub(crate) fn choose(&self, n: usize, reading: Reading, likely: bool) -> bool {
+        let choice = (self.pos + n, reading);
+        let mut choices = self.choices.borrow_mut();
+        if choices.last() != Some(&choice) {
+            choices.push(choice);
+        }
+        likely != self.flipped.contains(&choice)
+    }
+
+    /// Run `rule` up to a `;`. If it reports errors, look for a reading
+    /// without any: change the choice next to the first error, and keep the
+    /// change if the error moves back. Without success, the likely reading
+    /// and its errors stay.
+    pub(crate) fn segment(&mut self, rule: impl Fn(&mut Self)) {
+        let start = (self.pos, self.events.len(), self.errors.len());
+        let run = |p: &mut Self| {
+            if !p.skipped.is_empty() {
+                p.tokens.append(&mut p.skipped);
+                p.groups.take();
+            }
+            p.pos = start.0;
+            p.events.truncate(start.1);
+            p.errors.truncate(start.2);
+            (p.error_pos, p.first_error) = (None, None);
+            p.choices.get_mut().clear();
+            rule(p);
+            p.first_error
+        };
+        let Some(mut error) = run(self) else { return };
+        let mut tried = false;
+        while self.skipped.is_empty() {
+            let mut choices = std::mem::take(self.choices.get_mut());
+            // Rules look a few tokens ahead.
+            choices.retain(|choice| choice.0 <= error + 2 && !self.flipped.contains(choice));
+            choices.sort_unstable();
+            choices.dedup();
+            let better = choices.into_iter().rev().find_map(|choice| {
+                if self.retry_budget == 0 {
+                    return None;
+                }
+                self.flipped.push(choice);
+                let outcome = run(self);
+                self.retry_budget = self.retry_budget.saturating_sub(self.pos - start.0);
+                tried = true;
+                let better = self.skipped.is_empty() && outcome.is_none_or(|at| at > error);
+                if !better {
+                    self.flipped.pop();
+                }
+                better.then_some(outcome)
+            });
+            match better {
+                Some(None) => break,
+                Some(Some(at)) => error = at,
+                None => {
+                    self.flipped.clear();
+                    if tried {
+                        run(self);
+                    }
+                    break;
+                }
+            }
+        }
+        self.flipped.clear();
     }
 
     // --- Structure ----------------------------------------------------

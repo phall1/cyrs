@@ -37,7 +37,7 @@ fn diagnostics() {
         };
         let parse = cyrs_syntax::parse(source);
         assert!(parse.errors().is_empty(), "{source}: {:?}", parse.errors());
-        let program = cyrs_hir::lower(&parse);
+        let program = cyrs_hir::lower(&parse, options.dialect);
         let diagnostics = if is("lint") {
             let mut sink = DiagnosticsSink::new();
             run_lints(&program, schema, &LintOptions::default(), &mut sink);

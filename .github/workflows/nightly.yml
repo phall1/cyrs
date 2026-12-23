@@ -41,6 +41,18 @@ jobs:
           name: fuzz-crashes
           path: fuzz/artifacts
 
+  # Sentences of GQL, all of which must parse. The seed is fixed, so that a
+  # failure here is one everywhere.
+  sentences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CYRS_SENTENCES: 100000000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo test --release -p cyrs-tck --test gql random_sentences
+
   # Spec §17.12. cyrs-ffi is the only library crate with unsafe code of its
   # own; the rest check what they reach in rowan and salsa.
   miri:

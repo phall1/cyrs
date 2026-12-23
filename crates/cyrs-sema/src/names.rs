@@ -3,7 +3,7 @@
 use cyrs_diag::{DiagCode, Diagnostic};
 use cyrs_hir::{HirError, HirErrorKind, VarKind};
 
-use crate::{DialectMode, SemaOptions};
+use crate::SemaOptions;
 
 pub(crate) fn kind_name(kind: VarKind) -> &'static str {
     match kind {
@@ -26,10 +26,9 @@ pub(crate) fn diagnostic(error: &HirError, options: &SemaOptions) -> Option<Diag
             return options.warn_shadowing.then_some(warning);
         }
         HirErrorKind::OrBeforeXor => {
-            let message = "read as `a OR (b XOR c)`, but GQL says `(a OR b) XOR c`; \
-                           add parentheses";
-            let warning = Diagnostic::warning(C::E4025, error.span, message);
-            return (options.dialect == DialectMode::GqlAligned).then_some(warning);
+            let message = "GQL reads this as `(a OR b) XOR c`, and openCypher as \
+                           `a OR (b XOR c)`; add parentheses";
+            return Some(Diagnostic::warning(C::E4025, error.span, message));
         }
         HirErrorKind::Unresolved(name) => (C::E1001, format!("unresolved variable `{name}`")),
         HirErrorKind::AlreadyBound(name) => {

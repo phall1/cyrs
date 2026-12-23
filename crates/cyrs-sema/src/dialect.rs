@@ -6,19 +6,8 @@
 //! remembering to gate it.
 
 use cyrs_diag::{DiagCode, Diagnostic, DiagnosticsSink};
+use cyrs_hir::DialectMode;
 use cyrs_syntax::{NodeOrToken, SyntaxKind as K, SyntaxNode, TextRange, WalkEvent};
-
-/// The language a query is written in.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum DialectMode {
-    /// GQL (ISO/IEC 39075:2024) together with the openCypher syntax it does
-    /// not have.
-    #[default]
-    GqlAligned,
-    /// openCypher 9 only.
-    OpenCypherV9,
-}
 
 /// Reports syntax that `dialect` does not have.
 pub fn check_dialect(root: &SyntaxNode, dialect: DialectMode, sink: &mut DiagnosticsSink) {

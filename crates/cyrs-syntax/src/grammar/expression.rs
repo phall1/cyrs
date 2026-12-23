@@ -8,7 +8,7 @@
 //! is in scope.
 
 use crate::SyntaxKind::{self, *};
-use crate::parser::{CompletedMarker, Parser, syntax_codes as sc};
+use crate::parser::{CompletedMarker, Parser, Reading, syntax_codes as sc};
 
 use super::pattern::{self, PatternContext};
 use super::{catalog, clause, program, types};
@@ -264,7 +264,9 @@ fn atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         | NULL_KW => LITERAL_EXPR,
         PARAM | SUBST_PARAM => PARAM_EXPR,
         ALL_KW if at_list_predicate(p) => return Some(list_predicate(p)),
-        L_PAREN if at_pattern_predicate(p) => return Some(pattern_predicate(p)),
+        L_PAREN if at_pattern_predicate(p) && p.choose(0, Reading::Pattern, true) => {
+            return Some(pattern_predicate(p));
+        }
         L_PAREN => return Some(paren_expr(p)),
         L_BRACK => return Some(list(p)),
         L_BRACE => return Some(map_literal(p)),
@@ -333,7 +335,9 @@ fn named_atom(p: &mut Parser<'_>) -> CompletedMarker {
 
 /// `{` that opens a procedure body: it holds a statement, not map items.
 pub(crate) fn block_follows(p: &Parser<'_>, n: usize) -> bool {
-    program::nth_statement_start(p, n + 1) && !matches!(p.nth(n + 2), COLON | COMMA)
+    program::nth_statement_start(p, n + 1)
+        && !matches!(p.nth(n + 2), COLON | COMMA)
+        && p.choose(n, Reading::Block, true)
 }
 
 /// Nothing follows the group `n` tokens ahead that could be a query.
@@ -378,6 +382,10 @@ fn has_comma(p: &Parser<'_>, mut n: usize) -> bool {
 
 /// An object reference follows `GRAPH` or `TABLE`, so it is not a variable.
 pub(crate) fn object_follows(p: &Parser<'_>, n: usize) -> bool {
+    p.choose(n, Reading::Object, object_is_likely(p, n))
+}
+
+fn object_is_likely(p: &Parser<'_>, n: usize) -> bool {
     // `PROPERTY GRAPH` and `BINDING TABLE` cannot be anything else, except
     // in `VALUE a = x IS SOURCE OF property GRAPH g TYPED …`.
     if n > 1 {
@@ -402,7 +410,10 @@ pub(crate) fn object_follows(p: &Parser<'_>, n: usize) -> bool {
         // `TABLE /a/b t`; without the last name it is a division.
         SLASH => {
             let mut at = n + 1;
-            let segment = |at| catalog::nth_segment(p, at) && !catalog::nth_operand(p, at);
+            let segment = |at| {
+                let likely = !catalog::nth_operand(p, at);
+                catalog::nth_segment(p, at) && p.choose(at, Reading::PathName, likely)
+            };
             while segment(at) && p.nth(at + 1) == SLASH {
                 at += 2;
             }

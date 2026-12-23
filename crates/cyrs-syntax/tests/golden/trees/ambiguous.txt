@@ -1,0 +1,456 @@
+// The words could be read otherwise, but then the rest makes no sense
+USE VARIABLE GRAPH LET a = b
+----
+SOURCE_FILE
+  STATEMENT
+    USE_CLAUSE
+      USE_KW
+      CATALOG_REF
+        VARIABLE_KW
+        VAR_EXPR GRAPH
+    LET_CLAUSE
+      LET_KW
+      LET_ITEM
+        NAME a
+        =
+        VAR_EXPR b
+====
+USE VARIABLE GRAPH LET a = b IN c END
+----
+SOURCE_FILE
+  STATEMENT
+    USE_CLAUSE
+      USE_KW
+      CATALOG_REF
+        VARIABLE_KW
+        GRAPH_EXPR
+          GRAPH_KW
+          LET_EXPR
+            LET_KW
+            LET_ITEM
+              NAME a
+              =
+              VAR_EXPR b
+            IN_KW
+            VAR_EXPR c
+            END_KW
+====
+SELECT * FROM {a: b} MATCH (n)
+----
+SOURCE_FILE
+  STATEMENT
+    SELECT_CLAUSE
+      SELECT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM *
+        SELECT_SOURCE
+          FROM_KW
+          MAP_LITERAL
+            {
+            a
+            :
+            VAR_EXPR b
+            }
+          MATCH_CLAUSE
+            MATCH_KW
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME n
+                  )
+====
+SELECT * FROM {MATCH (n) RETURN n}
+----
+SOURCE_FILE
+  STATEMENT
+    SELECT_CLAUSE
+      SELECT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM *
+        SELECT_SOURCE
+          FROM_KW
+          PROCEDURE_BLOCK
+            {
+            STATEMENT
+              MATCH_CLAUSE
+                MATCH_KW
+                PATTERN
+                  PATTERN_PART
+                    NODE_PATTERN
+                      (
+                      NAME n
+                      )
+              RETURN_CLAUSE
+                RETURN_KW
+                RETURN_BODY
+                  RETURN_ITEMS
+                    RETURN_ITEM
+                      VAR_EXPR n
+            }
+====
+VALUE a = BINDING TABLE b = {FINISH} FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      VAR_EXPR BINDING
+    BINDING_DEF
+      TABLE_KW
+      NAME b
+      =
+      PROCEDURE_BLOCK
+        {
+        STATEMENT
+          FINISH_CLAUSE FINISH_KW
+        }
+    FINISH_CLAUSE FINISH_KW
+====
+VALUE a = TABLE {FINISH} FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      TABLE_EXPR
+        TABLE_KW
+        PROCEDURE_BLOCK
+          {
+          STATEMENT
+            FINISH_CLAUSE FINISH_KW
+          }
+    FINISH_CLAUSE FINISH_KW
+====
+CREATE GRAPH TYPE.a LIKE b AS COPY OF $$g
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF TYPE . a
+      GRAPH_SOURCE
+        LIKE_KW
+        CATALOG_REF b
+      GRAPH_SOURCE
+        AS_KW
+        COPY_KW
+        OF_KW
+        CATALOG_REF $$g
+====
+CREATE GRAPH TYPE a.b LIKE c
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_TYPE_STMT
+      CREATE_KW
+      GRAPH_KW
+      TYPE_KW
+      GRAPH_NAME
+        CATALOG_REF a . b
+      GRAPH_SOURCE
+        LIKE_KW
+        CATALOG_REF c
+====
+CREATE GRAPH TYPE /a
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF TYPE
+      GRAPH_TYPE_REF
+        CATALOG_REF
+          PATH_IDENT / a
+====
+CREATE GRAPH TYPE /a LIKE b
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_TYPE_STMT
+      CREATE_KW
+      GRAPH_KW
+      TYPE_KW
+      GRAPH_NAME
+        CATALOG_REF
+          PATH_IDENT / a
+      GRAPH_SOURCE
+        LIKE_KW
+        CATALOG_REF b
+====
+CREATE GRAPH $$s/a DROP GRAPH TYPE b
+----
+SOURCE_FILE
+  STATEMENT
+    CATALOG_CREATE_GRAPH_STMT
+      CREATE_KW
+      GRAPH_KW
+      GRAPH_NAME
+        CATALOG_REF
+          $$s
+          PATH_IDENT / a
+    CATALOG_DROP_STMT
+      DROP_KW
+      GRAPH_KW
+      TYPE_KW
+      GRAPH_NAME
+        CATALOG_REF b
+====
+VALUE a = b IS :: ANY VALUE GRAPH directed = $$g FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      IS_TYPED_EXPR
+        VAR_EXPR b
+        IS_KW
+        ::
+        TYPE_NAME ANY_KW VALUE_KW
+    BINDING_DEF
+      GRAPH_KW
+      NAME directed
+      =
+      CATALOG_REF $$g
+    FINISH_CLAUSE FINISH_KW
+====
+VALUE a = b IS :: NODE GRAPH c = $$g FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      IS_TYPED_EXPR
+        VAR_EXPR b
+        IS_KW
+        ::
+        NODE_TYPE NODE_KW
+    BINDING_DEF
+      GRAPH_KW
+      NAME c
+      =
+      CATALOG_REF $$g
+    FINISH_CLAUSE FINISH_KW
+====
+VALUE a = b IS :: NODE {FINISH}
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      IS_TYPED_EXPR
+        VAR_EXPR b
+        IS_KW
+        ::
+        NODE_TYPE NODE_KW
+    PROCEDURE_BLOCK
+      {
+      STATEMENT
+        FINISH_CLAUSE FINISH_KW
+      }
+====
+VALUE a = b IS :: NODE {x STRING} FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      IS_TYPED_EXPR
+        VAR_EXPR b
+        IS_KW
+        ::
+        NODE_TYPE
+          NODE_KW
+          TYPE_FILLER
+            PROPERTY_TYPE_MAP
+              {
+              PROPERTY_TYPE_DECL
+                x
+                TYPE_NAME STRING
+              }
+    FINISH_CLAUSE FINISH_KW
+====
+RETURN CAST(a IS :: NODE AS BOOL)
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            CAST_EXPR
+              CAST_KW
+              (
+              IS_TYPED_EXPR
+                VAR_EXPR a
+                IS_KW
+                ::
+                NODE_TYPE NODE_KW
+              AS_KW
+              TYPE_NAME BOOL
+              )
+====
+RETURN a IS :: ANY <PATH[$p] > b
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              BINARY_EXPR
+                IS_TYPED_EXPR
+                  VAR_EXPR a
+                  IS_KW
+                  ::
+                  TYPE_NAME ANY_KW
+                <
+                INDEX_EXPR
+                  VAR_EXPR PATH
+                  [
+                  PARAM_EXPR $p
+                  ]
+              >
+              VAR_EXPR b
+====
+RETURN TABLE ../GRAPH
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            TABLE_EXPR
+              TABLE_KW
+              CATALOG_REF
+                ..
+                PATH_IDENT / GRAPH
+====
+SELECT * FROM g MATCH (a), (b.c) OPTIONAL MATCH (d)
+----
+SOURCE_FILE
+  STATEMENT
+    SELECT_CLAUSE
+      SELECT_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM *
+        SELECT_SOURCE
+          FROM_KW
+          CATALOG_REF g
+          MATCH_CLAUSE
+            MATCH_KW
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME a
+                  )
+          ,
+          PAREN_EXPR
+            (
+            PROP_ACCESS_EXPR
+              VAR_EXPR b
+              .
+              c
+            )
+          OPTIONAL_MATCH_CLAUSE
+            OPTIONAL_KW
+            MATCH_KW
+            PATTERN
+              PATTERN_PART
+                NODE_PATTERN
+                  (
+                  NAME d
+                  )
+====
+RETURN TRIM(LEADING GRAPH FROM (b))
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            FUNCTION_CALL
+              VAR_EXPR TRIM
+              (
+              ARG_LIST
+                LEADING_KW
+                VAR_EXPR GRAPH
+                FROM_KW
+                PAREN_EXPR
+                  (
+                  VAR_EXPR b
+                  )
+              )
+====
+VALUE a = TABLE (BINDING TABLE (a) - [] - b) FINISH
+----
+SOURCE_FILE
+  STATEMENT
+    BINDING_DEF
+      VALUE_KW
+      NAME a
+      =
+      TABLE_EXPR
+        TABLE_KW
+        PAREN_EXPR
+          (
+          BINARY_EXPR
+            BINARY_EXPR
+              TABLE_EXPR
+                BINDING_KW
+                TABLE_KW
+                PAREN_EXPR
+                  (
+                  VAR_EXPR a
+                  )
+              -
+              LIST_LITERAL [ ]
+            -
+            VAR_EXPR b
+          )
+    FINISH_CLAUSE FINISH_KW
+====
+RETURN TABLE /"q"/PROPERTY GRAPH * b
+----
+SOURCE_FILE
+  STATEMENT
+    RETURN_CLAUSE
+      RETURN_KW
+      RETURN_BODY
+        RETURN_ITEMS
+          RETURN_ITEM
+            BINARY_EXPR
+              TABLE_EXPR
+                TABLE_KW
+                CATALOG_REF
+                  PATH_IDENT / "q" / PROPERTY
+                  GRAPH
+              *
+              VAR_EXPR b

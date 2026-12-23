@@ -21,11 +21,13 @@ use smol_str::SmolStr;
 use crate::cst::{child, children, has, name_text, names};
 use crate::model::*;
 
-/// Lower a parsed file.
+/// Lower a parsed file. The dialect decides how `a OR b XOR c` is grouped,
+/// and nothing else.
 #[must_use]
-pub fn lower(parse: &Parse) -> Program {
+pub fn lower(parse: &Parse, dialect: DialectMode) -> Program {
     let mut cx = Cx {
-        trivia: parse.trivia(),
+        dialect,
+        trivia: parse.trivia().to_vec(),
         ..Cx::default()
     };
     cx.out.incomplete = !parse.errors().is_empty();
@@ -65,6 +67,7 @@ type Env = Option<BindingId>;
 #[derive(Default)]
 struct Cx {
     out: Program,
+    dialect: DialectMode,
     /// Whitespace and comments.
     trivia: Vec<TextRange>,
     /// The names in scope.

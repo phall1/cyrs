@@ -355,7 +355,8 @@ One grammar accepts everything. `GqlAligned` reports nothing about dialect;
 `OpenCypherV9` has a list of the node kinds it allows, in
 `crates/cyrs-sema/src/dialect.rs`, and rejects the rest. A new construct is
 thus rejected there until it is listed. `if dialect == …` checks elsewhere are
-not the pattern: the dialect decides what is accepted, never what it means.
+not the pattern: the dialect decides what is accepted, not what it means. The
+only exception is how `a OR b XOR c` groups (spec 0006 §2.4).
 
 `Neo4jCurrent` is not a dialect here. APOC, `LOAD CSV`, `SHOW` and `CYPHER`
 prefixes are out of scope.

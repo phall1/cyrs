@@ -100,8 +100,8 @@ MATCH (a) WHERE EXISTS { MATCH (a)-->() } RETURN a
 // Only where the languages differ
 MATCH (n) RETURN n.a OR n.b XOR n.c AS a, n.a XOR n.b OR n.c AS b, n.a OR (n.b XOR n.c) AS c, n.a OR n.b OR n.c AND n.d XOR n.e AS d
 ----
-[E4025] `n.a OR n.b XOR n.c`: read as `a OR (b XOR c)`, but GQL says `(a OR b) XOR c`; add parentheses
-[E4025] `n.a OR n.b OR n.c AND n.d XOR n.e`: read as `a OR (b XOR c)`, but GQL says `(a OR b) XOR c`; add parentheses
+[E4025] `n.a OR n.b XOR n.c`: GQL reads this as `(a OR b) XOR c`, and openCypher as `a OR (b XOR c)`; add parentheses
+[E4025] `n.a OR n.b OR n.c AND n.d XOR n.e`: GQL reads this as `(a OR b) XOR c`, and openCypher as `a OR (b XOR c)`; add parentheses
 ====
 // openCypher
 MATCH (n) RETURN n.a OR n.b XOR n.c AS a

@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 use smol_str::SmolStr;
 
+pub use super::temporal::{Duration, Moment};
+
 /// A value. Nodes and edges are positions in [`Graph::elements`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -19,6 +21,10 @@ pub enum Value {
     Float(f64),
     /// A string.
     String(SmolStr),
+    /// A date, a time or both.
+    Moment(Moment),
+    /// A duration.
+    Duration(Duration),
     /// A list.
     List(Vec<Value>),
     /// A map or record.
@@ -77,6 +83,8 @@ impl Value {
             (Value::Int(_) | Value::Float(_), Value::Int(_) | Value::Float(_)) => {
                 Some(self.compare_numbers(other) == Some(Ordering::Equal))
             }
+            // The same instant in two zones.
+            (Value::Moment(a), Value::Moment(b)) => Some(a.compare(b) == Some(Ordering::Equal)),
             _ => Some(self == other),
         }
     }
@@ -91,6 +99,7 @@ impl Value {
             }
             (Value::String(a), Value::String(b)) => Some(Some(a.cmp(b))),
             (Value::Bool(a), Value::Bool(b)) => Some(Some(a.cmp(b))),
+            (Value::Moment(a), Value::Moment(b)) => a.compare(b).map(Some),
             (Value::List(a), Value::List(b)) => {
                 for (a, b) in a.iter().zip(b) {
                     if !a.equals(b)? {
@@ -133,6 +142,10 @@ impl Value {
         })
     }
 
+    fn is_nan(&self) -> bool {
+        matches!(self, Value::Float(f) if f.is_nan())
+    }
+
     fn rank(&self) -> u8 {
         match self {
             Value::Map(_) => 0,
@@ -140,11 +153,13 @@ impl Value {
             Value::Edge(_) => 2,
             Value::List(_) => 3,
             Value::Path(_) => 4,
-            Value::String(_) => 5,
-            Value::Bool(_) => 6,
-            Value::Float(f) if f.is_nan() => 8,
-            Value::Int(_) | Value::Float(_) => 7,
-            Value::Null => 9,
+            Value::Moment(_) => 5,
+            Value::Duration(_) => 6,
+            Value::String(_) => 7,
+            Value::Bool(_) => 8,
+            Value::Int(_) | Value::Float(_) if !self.is_nan() => 9,
+            Value::Int(_) | Value::Float(_) => 10,
+            Value::Null => 11,
         }
     }
 }
@@ -183,6 +198,8 @@ impl Graph {
             // Without the sign of -0.0.
             Value::Float(f) => format!("{:?}", f + 0.0),
             Value::String(s) => format!("'{s}'"),
+            Value::Moment(moment) => format!("'{moment}'"),
+            Value::Duration(duration) => format!("'{duration}'"),
             Value::List(items) => {
                 let mut items: Vec<_> = items.iter().map(show).collect();
                 if sort_lists {

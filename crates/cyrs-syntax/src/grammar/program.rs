@@ -1,7 +1,7 @@
 //! Programs: sessions, transactions, procedures and blocks (GQL §6-9).
 
 use crate::SyntaxKind::*;
-use crate::parser::{Parser, syntax_codes as sc};
+use crate::parser::{Parser, Reading, syntax_codes as sc};
 
 use super::clause::CLAUSE_START;
 use super::{catalog, clause, expression, types};
@@ -14,9 +14,17 @@ pub(crate) fn source_file(p: &mut Parser<'_>) {
         p.recover();
     }
     while !p.at_end() {
-        if p.eat(SEMI) {
-            continue;
+        if !p.eat(SEMI) {
+            p.segment(items);
         }
+    }
+    p.finish_skipped();
+    m.complete(p, SOURCE_FILE);
+}
+
+/// Items up to a `;`.
+fn items(p: &mut Parser<'_>) {
+    while !p.at_end() && !p.at(SEMI) {
         let before = p.position();
         item(p);
         if !p.at_end() && !p.at(SEMI) && !at_item(p) {
@@ -33,8 +41,6 @@ pub(crate) fn source_file(p: &mut Parser<'_>) {
             err.complete(p, ERROR);
         }
     }
-    p.finish_skipped();
-    m.complete(p, SOURCE_FILE);
 }
 
 fn at_item(p: &Parser<'_>) -> bool {
@@ -117,7 +123,8 @@ pub(crate) fn binding_keywords(p: &Parser<'_>, n: usize) -> Option<usize> {
     // `TABLE`: only what follows tells.
     let name = n + len;
     let defines = p.nth(name + 1) == EQ || types::nth_annotation(p, name + 1, p.nth(name - 1));
-    (p.nth_free_name(name) && defines).then_some(len)
+    let likely = p.nth_free_name(name) && defines;
+    (likely && p.choose(n, Reading::Definition, true)).then_some(len)
 }
 
 /// `(GRAPH | TABLE | VALUE) name (typed? type)? '=' initializer` (GQL §10).

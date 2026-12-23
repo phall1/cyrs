@@ -1,6 +1,7 @@
 //! Plans as text, and that JSON keeps all of them. What plans mean is tested
 //! by running them, in `cyrs-tck`.
 
+use cyrs_hir::DialectMode;
 use cyrs_plan::{Plan, plan};
 
 #[test]
@@ -9,7 +10,7 @@ fn golden() {
     cyrs_testkit::golden(dir, |query| {
         let parse = cyrs_syntax::parse(query);
         assert_eq!(parse.errors(), [], "{query}");
-        match plan(&cyrs_hir::lower(&parse)) {
+        match plan(&cyrs_hir::lower(&parse, DialectMode::GqlAligned)) {
             Err(error) => format!("no plan: {error}"),
             Ok(plan) => {
                 let json = serde_json::to_string(&plan).expect("a plan is plain data");

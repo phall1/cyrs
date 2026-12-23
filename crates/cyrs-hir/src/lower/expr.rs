@@ -127,23 +127,50 @@ impl Cx {
                 value = Expr { kind, span };
                 continue;
             };
-            let mut parts = vec![value, self.logic_operand(op, &node)];
-            while let Some(node) = chain.pop_if(|node| logic(node) == Some(op)) {
-                parts.push(self.logic_operand(op, &node));
+            let mut parts = vec![value];
+            let mut regrouped = self.logic_operand(op, &node, &mut parts);
+            while regrouped.is_empty()
+                && let Some(node) = chain.pop_if(|node| logic(node) == Some(op))
+            {
+                regrouped = self.logic_operand(op, &node, &mut parts);
             }
             let count = parts.len();
             value = balanced(op, &mut parts.into_iter(), count);
+            if !regrouped.is_empty() {
+                let count = regrouped.len() + 1;
+                let mut parts = std::iter::once(value).chain(regrouped);
+                value = balanced(BinaryOp::Xor, &mut parts, count);
+            }
         }
         value
     }
 
-    /// The right operand of `node`, an `op`.
-    fn logic_operand(&mut self, op: BinaryOp, node: &SyntaxNode) -> Expr {
-        let xor = exprs(node).nth(1).and_then(|n| logic(&n)) == Some(BinaryOp::Xor);
-        if op == BinaryOp::Or && xor {
+    /// Adds the right operand of `node`, an `op`, to `parts`.
+    ///
+    /// The tree has `a OR (b XOR c)`, as openCypher says. In GQL `OR` and
+    /// `XOR` are equals, so it is `(a OR b) XOR c`: then this adds `b` and
+    /// returns `c`, and whatever else there is an `XOR` in front of.
+    fn logic_operand(
+        &mut self,
+        op: BinaryOp,
+        node: &SyntaxNode,
+        parts: &mut Vec<Expr>,
+    ) -> Vec<Expr> {
+        let is_xor = |node: &SyntaxNode| logic(node) == Some(BinaryOp::Xor);
+        let mut first = exprs(node).nth(1);
+        let mut chain = Vec::new();
+        if op == BinaryOp::Or && self.dialect == DialectMode::GqlAligned {
+            while let Some(xor) = first.take_if(|n| is_xor(n)) {
+                first = exprs(&xor).next();
+                chain.push(xor);
+            }
+        }
+        if !chain.is_empty() {
             self.error(HirErrorKind::OrBeforeXor, node.text_range());
         }
-        self.right_operand(node)
+        parts.push(self.optional(first, node));
+        let rest = chain.iter().rev();
+        rest.map(|xor| self.right_operand(xor)).collect()
     }
 
     /// The operand that `node` extends to the right.

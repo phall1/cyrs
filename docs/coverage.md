@@ -13,7 +13,11 @@ publishes its grammar, and we test against that:
   Each gets a plan or an error that explains why it has none, such as an
   undefined variable.
 - **Random sentences.** 200,000 random derivations per test run parse, and a
-  sample goes through every layer. A fuzz target explores more.
+  sample goes through every layer. A nightly run takes 100 million, and a fuzz
+  target explores more.
+- **Ambiguity.** `TABLE`, `VALUE`, `TYPE` and most other words of GQL are also
+  names, and what one is can depend on text far behind it. The parser takes the
+  likely reading, and another one if that leads to an error.
 - **Reserved words** are exactly those of the grammar.
 - **Results.** Queries for what GQL adds, such as path modes, group variables
   and set operators, are run on a small graph and their results compared.
@@ -26,9 +30,8 @@ All 3,897 scenarios of the openCypher TCK, version 2024.3:
 - Valid queries are accepted and get a plan, in both dialects.
 - Invalid queries are rejected. One cannot be: it is wrong only because of
   parameters that arrive with the request.
-- The plans of 2,828 scenarios are run, and give exactly the rows and changes
-  that the TCK expects. The rest use dates and times, which the evaluator in
-  the tests does not have.
+- The plans of all scenarios are run, and give exactly the rows and changes
+  that the TCK expects. In GQL, two give others: see `XOR` below.
 
 ## What this does not say
 
@@ -36,11 +39,10 @@ All 3,897 scenarios of the openCypher TCK, version 2024.3:
   not run queries.
 - The grammar has rules in prose that no generator can check. We implement
   those we know of.
-- Where GQL and openCypher contradict each other, we follow openCypher and warn.
-  We know of one case, `a OR b XOR c` without parentheses.
-- The grammar is ambiguous in places. In a few sentences per million, all with
-  variables named like keywords (`TABLE`, `GRAPH`, `VALUE`), the parser
-  chooses a reading in which the rest does not fit, and reports an error.
-  Quoting the name helps.
+- `CHAR` and `BINARY` without a length have length 1, as in SQL. The grammar of
+  GQL does not say, and we have not seen the prose.
+- GQL and openCypher contradict each other about `a OR b XOR c` without
+  parentheses. The dialect decides: `(a OR b) XOR c` in GQL, and
+  `a OR (b XOR c)` in openCypher. In GQL there is a warning too.
 - Errors are not compared in detail: a query that must fail has to fail, not
   with a particular code.

@@ -14,9 +14,11 @@ use cyrs_syntax::{TextEdit, TextSize, parse};
 fn layers(c: &mut Criterion, name: &str, text: &str) {
     let mut group = c.benchmark_group(name);
     let parsed = parse(text);
-    let program = cyrs_hir::lower(&parsed);
+    let program = cyrs_hir::lower(&parsed, DialectMode::default());
     group.bench_function("parse", |b| b.iter(|| parse(black_box(text))));
-    group.bench_function("lower", |b| b.iter(|| cyrs_hir::lower(black_box(&parsed))));
+    group.bench_function("lower", |b| {
+        b.iter(|| cyrs_hir::lower(black_box(&parsed), DialectMode::default()))
+    });
     group.bench_function("sema", |b| {
         let options = cyrs_sema::SemaOptions::default();
         b.iter(|| cyrs_sema::analyse(&parsed, black_box(&program), None, &options));

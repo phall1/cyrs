@@ -433,20 +433,21 @@ impl<'a> Checker<'a> {
 
         let required = element.labels().and_then(required_names);
         if let Some(labels) = element.labels() {
-            let names: Vec<SmolStr> = labels.names().cloned().collect();
-            self.known_labels(kinds, &names, element.span());
+            self.known_labels(kinds, labels.names(), element.span());
         }
         if let (true, Some(labels), Element::Node(_)) = (creating, &required, element) {
             self.compatible_labels(labels, element.span());
         }
-        self.narrow(element.var(), required.clone());
-        let ty = match element {
-            Element::Node(_) => Type::Node(required),
-            Element::Edge(_) => Type::Relationship(required),
-        };
+        let ty = (!element.props().is_empty()).then(|| match element {
+            Element::Node(_) => Type::Node(required.clone()),
+            Element::Edge(_) => Type::Relationship(required.clone()),
+        });
+        self.narrow(element.var(), required);
         for (name, value) in element.props() {
             let found = self.infer(value);
-            self.stored(&ty, name, &found, element.span());
+            if let Some(ty) = &ty {
+                self.stored(ty, name, &found, element.span());
+            }
         }
         if let Some(filter) = element.filter() {
             self.condition(filter);
@@ -482,7 +483,12 @@ impl<'a> Checker<'a> {
 
     // --- Schema ------------------------------------------------------------
 
-    fn known_labels(&mut self, kinds: Kinds, names: &[SmolStr], span: TextRange) {
+    fn known_labels<'n>(
+        &mut self,
+        kinds: Kinds,
+        names: impl IntoIterator<Item = &'n SmolStr>,
+        span: TextRange,
+    ) {
         let Some(schema) = self.schema else {
             return;
         };

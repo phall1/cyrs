@@ -7,7 +7,7 @@
 //!
 //! ```
 //! let parse = cyrs_syntax::parse("MATCH (n:Person) RETURN n.age AND m");
-//! let program = cyrs_hir::lower(&parse);
+//! let program = cyrs_hir::lower(&parse, Default::default());
 //! let found = cyrs_sema::analyse(&parse, &program, None, &Default::default()).diagnostics;
 //! assert_eq!(found.len(), 1);
 //! assert_eq!(found[0].message, "unresolved variable `m`");
@@ -30,7 +30,8 @@ mod lints;
 mod names;
 mod ty;
 
-pub use dialect::{DialectMode, check_dialect};
+pub use cyrs_hir::DialectMode;
+pub use dialect::check_dialect;
 pub use lints::{LintOptions, run_lints};
 pub use ty::Type;
 

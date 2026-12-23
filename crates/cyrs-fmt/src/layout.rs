@@ -6,18 +6,19 @@
 
 use std::ops::Range;
 
-use cyrs_syntax::{NodeOrToken, SyntaxKind as K, SyntaxNode, WalkEvent, lex};
+use cyrs_syntax::{Parse, Step, SyntaxKind as K, lex};
 
 use crate::KeywordCasing;
 use crate::print::Piece;
 
-pub(crate) fn layout<'a>(src: &'a str, root: &SyntaxNode, casing: KeywordCasing) -> Vec<Piece<'a>> {
+pub(crate) fn layout<'a>(src: &'a str, parse: &Parse, casing: KeywordCasing) -> Vec<Piece<'a>> {
     let mut layout = Layout {
         src,
         slots: Vec::with_capacity(src.len() / 4),
+        marks: Vec::new(),
     };
-    let tree = Tree(layout.collect(root));
-    for node in &tree.0 {
+    let tree = layout.collect(parse);
+    for node in &tree.nodes {
         if !node.tokens.is_empty() {
             layout.node(&tree, node);
         }
@@ -29,18 +30,38 @@ struct Layout<'a> {
     src: &'a str,
     /// The tokens, and at the end what follows the last one.
     slots: Vec<Slot>,
+    /// Where groups and indentation start and end.
+    marks: Vec<Mark>,
+}
+
+/// A slot, a place in it, and what puts marks there in order; then the mark.
+type Mark = (usize, Place, isize, Piece<'static>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// Before the gap and the comments.
+    Lead,
+    /// After them, right before the token.
+    Head,
+    /// After the token: what ends there, inner nodes first.
+    Tail,
+    /// After that: what starts there.
+    Last,
 }
 
 /// The nodes in source order, by index: what the layout needs of the syntax
 /// tree, with tokens as indices of slots.
-struct Tree(Vec<Node>);
+struct Tree {
+    nodes: Vec<Node>,
+    /// The children of each node in a row, without those that have no tokens.
+    children: Vec<Child>,
+}
 
 struct Node {
     kind: K,
     parent: Option<usize>,
     tokens: Range<usize>,
-    /// Without those that have no tokens.
-    children: Vec<Child>,
+    children: Range<usize>,
 }
 
 struct Child {
@@ -67,12 +88,6 @@ struct Slot {
     /// Line breaks right before it.
     newlines: usize,
     gap: Gap,
-    /// Goes before the gap and the comments.
-    lead: Vec<Piece<'static>>,
-    /// Goes after them, right before the token.
-    head: Vec<Piece<'static>>,
-    /// Goes after the token, last first.
-    tail: Vec<Piece<'static>>,
 }
 
 /// A comment, or text to be left alone together with the comments around it.
@@ -95,80 +110,79 @@ enum Gap {
 
 impl<'a> Layout<'a> {
     /// Fills the slots, and returns the nodes.
-    fn collect(&mut self, root: &SyntaxNode) -> Vec<Node> {
-        let mut nodes: Vec<Node> = Vec::new();
-        let mut open: Vec<usize> = Vec::new();
+    fn collect(&mut self, parse: &Parse) -> Tree {
+        let mut nodes: Vec<Node> = Vec::with_capacity(self.src.len() / 4);
+        let mut children: Vec<Child> = Vec::with_capacity(self.src.len() / 2);
+        // The open nodes, and where their children start among those waiting
+        // for the end of their parent.
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        let mut waiting: Vec<Child> = Vec::new();
         let mut comments: Vec<Comment> = Vec::new();
         let mut newlines = 0;
         // Between `cypher-fmt: off` and `on`, whose text is one comment.
         let mut off = false;
-        for event in root.preorder_with_tokens() {
-            match event {
-                WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                    let parent = open.last().copied();
-                    open.push(nodes.len());
-                    nodes.push(Node {
-                        kind: node.kind(),
-                        parent,
-                        tokens: self.slots.len()..0,
-                        children: Vec::new(),
-                    });
-                }
-                WalkEvent::Leave(NodeOrToken::Node(_)) => {
-                    let id = open.pop().expect("a node is entered before it is left");
-                    let node = &mut nodes[id];
-                    node.tokens.end = self.slots.len();
-                    let child = Child {
+        parse.walk(|step| match step {
+            Step::Enter(kind) => {
+                let parent = open.last().map(|(id, _)| *id);
+                open.push((nodes.len(), waiting.len()));
+                nodes.push(Node {
+                    kind,
+                    parent,
+                    tokens: self.slots.len()..0,
+                    children: 0..0,
+                });
+            }
+            Step::Leave => {
+                let (id, first) = open.pop().expect("a node is entered before it is left");
+                let node = &mut nodes[id];
+                node.tokens.end = self.slots.len();
+                node.children.start = children.len();
+                children.extend(waiting.drain(first..));
+                node.children.end = children.len();
+                if !node.tokens.is_empty() {
+                    waiting.push(Child {
                         kind: node.kind,
                         tokens: node.tokens.clone(),
                         node: Some(id),
-                    };
-                    if let Some(parent) = node.parent
-                        && !child.tokens.is_empty()
-                    {
-                        nodes[parent].children.push(child);
-                    }
-                }
-                WalkEvent::Leave(NodeOrToken::Token(_)) => {}
-                WalkEvent::Enter(NodeOrToken::Token(token)) => {
-                    let kind = token.kind();
-                    let text = Range::<usize>::from(token.text_range());
-                    let is_line = kind == K::LINE_COMMENT;
-                    let directive = directive(token.text());
-                    if off {
-                        let region = comments.last_mut().expect("`off` is a comment");
-                        region.text.end = text.end;
-                        off = directive != Some("on");
-                    } else if is_line || kind == K::BLOCK_COMMENT {
-                        off = directive == Some("off");
-                        comments.push(Comment {
-                            text,
-                            is_line,
-                            newlines: std::mem::take(&mut newlines),
-                        });
-                    } else if kind.is_trivia() {
-                        newlines += line_ends(token.text());
-                    } else {
-                        let parent = *open.last().expect("a token is in a node");
-                        let at = self.slots.len();
-                        nodes[parent].children.push(Child {
-                            kind,
-                            tokens: at..at + 1,
-                            node: None,
-                        });
-                        let token = Token {
-                            kind,
-                            text,
-                            parent,
-                            parent_kind: nodes[parent].kind,
-                        };
-                        self.slot(Some(token), &mut comments, &mut newlines);
-                    }
+                    });
                 }
             }
-        }
+            Step::Token(kind, range) => {
+                let text = Range::<usize>::from(range);
+                let is_line = kind == K::LINE_COMMENT;
+                if off {
+                    let region = comments.last_mut().expect("`off` is a comment");
+                    region.text.end = text.end;
+                    off = directive(&self.src[text]) != Some("on");
+                } else if is_line || kind == K::BLOCK_COMMENT {
+                    off = directive(&self.src[text.clone()]) == Some("off");
+                    comments.push(Comment {
+                        text,
+                        is_line,
+                        newlines: std::mem::take(&mut newlines),
+                    });
+                } else if kind.is_trivia() {
+                    newlines += line_ends(&self.src[text]);
+                } else {
+                    let (parent, _) = *open.last().expect("a token is in a node");
+                    let at = self.slots.len();
+                    waiting.push(Child {
+                        kind,
+                        tokens: at..at + 1,
+                        node: None,
+                    });
+                    let token = Token {
+                        kind,
+                        text,
+                        parent,
+                        parent_kind: nodes[parent].kind,
+                    };
+                    self.slot(Some(token), &mut comments, &mut newlines);
+                }
+            }
+        });
         self.slot(None, &mut comments, &mut newlines);
-        nodes
+        Tree { nodes, children }
     }
 
     fn slot(&mut self, token: Option<Token>, comments: &mut Vec<Comment>, newlines: &mut usize) {
@@ -185,9 +199,6 @@ impl<'a> Layout<'a> {
             comments: std::mem::take(comments),
             newlines: std::mem::take(newlines),
             gap,
-            lead: Vec::new(),
-            head: Vec::new(),
-            tail: Vec::new(),
         });
     }
 
@@ -197,11 +208,11 @@ impl<'a> Layout<'a> {
         }
         match node.kind {
             K::REL_LENGTH => {}
-            K::CASE_EXPR => self.case(&node.children),
+            K::CASE_EXPR => self.case(tree.children(node)),
             K::BINARY_EXPR => self.chain(tree, node),
             _ => {
                 self.brackets(tree, node);
-                self.list(&node.children);
+                self.list(tree.children(node));
             }
         }
     }
@@ -219,14 +230,14 @@ impl<'a> Layout<'a> {
             self.slots[first].gap = block.unwrap_or(Gap::Break);
         }
         if node.kind == K::MERGE_ACTION {
-            self.slots[first].lead.push(Piece::Indent);
-            self.end(node.tokens.end - 1, &[Piece::Dedent]);
+            self.mark(first, Place::Lead, Piece::Indent);
+            self.mark(node.tokens.end - 1, Place::Tail, Piece::Dedent);
         }
     }
 
     /// What is in brackets goes on lines of its own if it does not fit.
     fn brackets(&mut self, tree: &Tree, node: &Node) {
-        let children = &node.children;
+        let children = tree.children(node);
         if is_pattern(node.kind) {
             return;
         }
@@ -245,12 +256,12 @@ impl<'a> Layout<'a> {
             return;
         }
         let gap = self.block(tree, node).unwrap_or(Gap::Soft);
-        self.slots[open].head.push(Piece::Open);
-        self.slots[open].tail.insert(0, Piece::Indent);
+        self.mark(open, Place::Head, Piece::Open);
+        self.mark(open, Place::Last, Piece::Indent);
         self.slots[open + 1].gap = gap;
-        self.slots[close].lead.push(Piece::Dedent);
+        self.mark(close, Place::Lead, Piece::Dedent);
         self.slots[close].gap = gap;
-        self.end(close, &[Piece::Close]);
+        self.mark(close, Place::Tail, Piece::Close);
         for child in &children[from..to] {
             self.after_comma(child);
         }
@@ -285,8 +296,9 @@ impl<'a> Layout<'a> {
         // Inside brackets, these do the same for the list.
         if self.slots[first].gap == Gap::Space {
             self.slots[first].gap = Gap::Line;
-            self.slots[first].lead.extend([Piece::Open, Piece::Indent]);
-            self.end(last, &[Piece::Dedent, Piece::Close]);
+            self.mark(first, Place::Lead, Piece::Open);
+            self.mark(first, Place::Lead, Piece::Indent);
+            self.end_indented(last);
         }
     }
 
@@ -299,17 +311,17 @@ impl<'a> Layout<'a> {
     /// `a AND b AND c`, however long, is one group. The tree nests to the
     /// left, and the outermost node does the work for all.
     fn chain(&mut self, tree: &Tree, node: &Node) {
-        let Some(kind) = connective(node).map(|token| token.kind) else {
+        let Some(kind) = connective(tree, node).map(|token| token.kind) else {
             return;
         };
-        let same = |node: &&Node| connective(node).is_some_and(|token| token.kind == kind);
+        let same = |node: &&Node| connective(tree, node).is_some_and(|token| token.kind == kind);
         let parent = tree.parent(node);
         if parent.as_ref().is_some_and(same) {
             return;
         }
         let chain = std::iter::successors(Some(node), |node| tree.first_child(node).filter(same));
         let operators: Vec<_> = chain
-            .filter_map(|node| Some(connective(node)?.tokens.start))
+            .filter_map(|node| Some(connective(tree, node)?.tokens.start))
             .collect();
         let Some(&first) = operators.last() else {
             return;
@@ -318,12 +330,12 @@ impl<'a> Layout<'a> {
             self.slots[operator].gap = Gap::Line;
         }
         let last = node.tokens.end - 1;
-        self.slots[node.tokens.start].head.push(Piece::Open);
+        self.mark(node.tokens.start, Place::Head, Piece::Open);
         if parent.is_some_and(|parent| parent.kind == K::PAREN_EXPR) {
-            self.end(last, &[Piece::Close]);
+            self.mark(last, Place::Tail, Piece::Close);
         } else {
-            self.slots[first].lead.push(Piece::Indent);
-            self.end(last, &[Piece::Dedent, Piece::Close]);
+            self.mark(first, Place::Lead, Piece::Indent);
+            self.end_indented(last);
         }
     }
 
@@ -337,14 +349,14 @@ impl<'a> Layout<'a> {
             return;
         };
         let end = end.tokens.start;
-        self.slots[case.tokens.start].head.push(Piece::Open);
-        self.slots[first].lead.push(Piece::Indent);
+        self.mark(case.tokens.start, Place::Head, Piece::Open);
+        self.mark(first, Place::Lead, Piece::Indent);
         for arm in arms {
             self.slots[arm].gap = Gap::Line;
         }
-        self.slots[end].lead.push(Piece::Dedent);
+        self.mark(end, Place::Lead, Piece::Dedent);
         self.slots[end].gap = Gap::Line;
-        self.end(end, &[Piece::Close]);
+        self.mark(end, Place::Tail, Piece::Close);
     }
 
     /// What separates the clauses in the braces of `node`, if it is a block.
@@ -367,16 +379,32 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Adds pieces after a token. An inner node comes later but ends first.
-    fn end(&mut self, token: usize, pieces: &[Piece<'static>]) {
-        self.slots[token].tail.extend(pieces.iter().rev().cloned());
+    fn mark(&mut self, slot: usize, place: Place, piece: Piece<'static>) {
+        let order = isize::try_from(self.marks.len()).expect("a vector is no longer");
+        // An inner node comes later but ends first.
+        let order = if place == Place::Tail { -order } else { order };
+        self.marks.push((slot, place, order, piece));
     }
 
-    fn document(self, casing: KeywordCasing) -> Vec<Piece<'a>> {
+    /// Ends a group and the indentation in it.
+    fn end_indented(&mut self, last: usize) {
+        self.mark(last, Place::Tail, Piece::Close);
+        self.mark(last, Place::Tail, Piece::Dedent);
+    }
+
+    fn document(mut self, casing: KeywordCasing) -> Vec<Piece<'a>> {
         let mut out = Vec::with_capacity(3 * self.slots.len());
         let mut is_start = true;
-        for slot in self.slots {
-            out.extend(slot.lead);
+        self.marks
+            .sort_unstable_by_key(|(slot, place, order, _)| (*slot, *place, *order));
+        let mut marks = self.marks.into_iter().peekable();
+        let mut marks_until = |out: &mut Vec<Piece<'a>>, slot: usize, end: Place| {
+            while let Some(mark) = marks.next_if(|mark| (mark.0, mark.1) <= (slot, end)) {
+                out.push(mark.3);
+            }
+        };
+        for (at, slot) in self.slots.into_iter().enumerate() {
+            marks_until(&mut out, at, Place::Lead);
             let closes = slot
                 .token
                 .as_ref()
@@ -423,7 +451,7 @@ impl<'a> Layout<'a> {
                 Gap::Break => out.push(Piece::Break(slot.newlines > 1)),
             }
             is_start = false;
-            out.extend(slot.head);
+            marks_until(&mut out, at, Place::Head);
             let text = &self.src[token.text];
             let is_keyword = token.kind.is_keyword();
             let is_not_upper = |c: char| !c.is_ascii_uppercase();
@@ -434,7 +462,7 @@ impl<'a> Layout<'a> {
                 KeywordCasing::Lower if is_keyword => text.to_lowercase().into(),
                 _ => text.into(),
             }));
-            out.extend(slot.tail.into_iter().rev());
+            marks_until(&mut out, at, Place::Last);
         }
         out
     }
@@ -442,12 +470,16 @@ impl<'a> Layout<'a> {
 
 impl Tree {
     fn parent(&self, node: &Node) -> Option<&Node> {
-        node.parent.map(|id| &self.0[id])
+        node.parent.map(|id| &self.nodes[id])
+    }
+
+    fn children(&self, node: &Node) -> &[Child] {
+        &self.children[node.children.clone()]
     }
 
     fn first_child(&self, node: &Node) -> Option<&Node> {
-        let id = node.children.iter().find_map(|child| child.node)?;
-        Some(&self.0[id])
+        let id = self.children(node).iter().find_map(|child| child.node)?;
+        Some(&self.nodes[id])
     }
 
     /// `f({…})` and `[[…]]`: a single map or list brings its own brackets.
@@ -457,7 +489,7 @@ impl Tree {
         };
         match (child.kind, child.node) {
             (K::MAP_LITERAL | K::LIST_LITERAL, _) => true,
-            (K::ARG_LIST, Some(id)) => self.is_hugged(&self.0[id].children),
+            (K::ARG_LIST, Some(id)) => self.is_hugged(self.children(&self.nodes[id])),
             _ => false,
         }
     }
@@ -566,10 +598,10 @@ fn is_simplified(kind: K) -> bool {
 }
 
 /// The `AND`, `OR` or `XOR` of an expression.
-fn connective(node: &Node) -> Option<&Child> {
+fn connective<'t>(tree: &'t Tree, node: &Node) -> Option<&'t Child> {
     let is_connective = |child: &&Child| matches!(child.kind, K::AND_KW | K::OR_KW | K::XOR_KW);
     let is_binary = node.kind == K::BINARY_EXPR;
-    is_binary.then(|| node.children.iter().find(is_connective))?
+    is_binary.then(|| tree.children(node).iter().find(is_connective))?
 }
 
 /// The gap between two tokens, as far as they and their parents tell.
