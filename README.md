@@ -8,7 +8,7 @@
 
 The front end of a compiler for GQL and Cypher, in Rust: it parses, checks,
 formats and plans queries. It does not run them; that is for the database that
-embeds it.
+embeds it. The page is [`site/`](./site/).
 
 ![demo](./demo/demo.gif)
 

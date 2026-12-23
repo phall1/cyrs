@@ -1,0 +1,195 @@
+<!doctype html>
+<!-- pkg/ is this commit's agent WebAssembly build. The recorded plans in site.js match it. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cyrs</title>
+    <meta
+      name="description"
+      content="A compiler front end for GQL and openCypher. It parses, checks, formats and plans queries, and does not run them."
+    />
+    <meta name="theme-color" content="#0e0e0c" />
+    <meta property="og:title" content="cyrs" />
+    <meta
+      property="og:description"
+      content="A compiler front end for GQL and openCypher. It parses, checks, formats and plans queries, and does not run them."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#query">Skip to the query</a>
+    <div class="page">
+      <header>
+        <a class="mark" href="#top">cyrs</a>
+        <nav aria-label="Page">
+          <a href="#coverage">Coverage</a>
+          <a href="#install">Install</a>
+          <a href="#surfaces">Surfaces</a>
+          <a href="#limits">Limits</a>
+          <a href="https://github.com/phall1/cyrs">GitHub</a>
+        </nav>
+      </header>
+      <main id="top">
+        <section class="hero" aria-labelledby="what">
+          <h1 id="what">
+            A compiler front end<br />
+            for GQL and openCypher:
+            <span class="rest">it parses, checks, formats and plans queries, and does not run them.</span>
+          </h1>
+          <figure class="artifact">
+            <div class="panes">
+              <div class="pane">
+                <div class="pane-head">
+                  <span class="pane-label" id="query-label">Query</span>
+                </div>
+                <textarea
+                  id="query"
+                  class="query"
+                  rows="4"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  autocomplete="off"
+                  readonly
+                  aria-labelledby="query-label"
+                >MATCH (a:Person {name: $name})
+-[k:KNOWS WHERE k.since > 2000]->(b)
+WHERE b.age > a.age
+RETURN b.name AS name</textarea>
+              </div>
+              <div class="pane">
+                <div class="pane-head">
+                  <span class="pane-label" id="out-label">Plan</span>
+                  <div class="controls" role="group" aria-label="Dialect">
+                    <button type="button" data-dialect="gql_aligned" aria-pressed="true">GQL</button>
+                    <button type="button" data-dialect="open_cypher_v9" aria-pressed="false">openCypher 9</button>
+                  </div>
+                </div>
+                <pre id="out" class="out" aria-labelledby="out-label">NodeScan a :Person
+Filter a.name = $name
+Expand (a)-[k :KNOWS]->(b)
+Filter k.since > 2000
+Filter b.age > a.age
+Project b.name AS name
+Return name
+</pre>
+                <div id="diags" class="diags"></div>
+              </div>
+            </div>
+          </figure>
+          <div class="under">
+            <div class="examples" role="group" aria-label="Examples">
+              <button type="button" data-example="graph" aria-pressed="true">Knows</button>
+              <button type="button" data-example="xor" aria-pressed="false">a OR b XOR c</button>
+            </div>
+            <div class="controls" role="group" aria-label="View">
+              <button type="button" data-view="plan" aria-pressed="true">Plan</button>
+              <button type="button" data-view="tree" aria-pressed="false">Tree</button>
+            </div>
+          </div>
+          <p class="caption" id="note">openCypher 9 plans this query the same way.</p>
+          <p class="caption fact">
+            <code>a OR b XOR c</code> groups as <code>(a OR b) XOR c</code> in GQL and
+            <code>a OR (b XOR c)</code> in openCypher. In GQL there is a warning.
+          </p>
+          <p class="load-note" id="load-note" hidden>
+            This page’s compiler did not load. The plan is the one this commit produces. Editing is off.
+          </p>
+        </section>
+
+        <section class="block" id="coverage" aria-labelledby="coverage-title">
+          <h2 id="coverage-title">Coverage</h2>
+          <ol class="facts">
+            <li>
+              <span class="num">574</span>
+              <span class="what">productions of the ISO grammar, ISO/IEC 39075:2024. All parse. Each gets a plan, or an error that says why not.</span>
+            </li>
+            <li>
+              <span class="num">3,897</span>
+              <span class="what">openCypher TCK scenarios, version 2024.3. Accepted or rejected correctly. Plans match the expected results, including dates, times, and durations.</span>
+            </li>
+            <li>
+              <span class="num">76</span>
+              <span class="what">hand-written GQL result cases, including temporal arithmetic.</span>
+            </li>
+          </ol>
+          <div class="prose">
+            <p>One grammar. <code>GqlAligned</code> accepts all of it. <code>OpenCypherV9</code> lists the node kinds it allows and rejects the rest.</p>
+            <p><code>a OR b XOR c</code> groups as <code>(a OR b) XOR c</code> in GQL and <code>a OR (b XOR c)</code> in openCypher. In GQL there is a warning.</p>
+            <p>A nightly run takes 100 million random sentences. <a href="https://github.com/phall1/cyrs/blob/main/docs/coverage.md">How this is measured.</a> The measurement is the grammar and the plans.</p>
+          </div>
+        </section>
+
+        <section class="block" id="install" aria-labelledby="install-title">
+          <h2 id="install-title">Install</h2>
+          <pre class="install"><code>cargo install cyrs-cli
+
+cypher check
+cypher fmt
+cypher explain</code></pre>
+          <p class="lead">In Rust, the crate is <a href="https://crates.io/crates/cyrs-lang">cyrs-lang</a>.</p>
+          <pre class="embed"><code>let found = cyrs::analyze("MATCH (n:Person) RETURN n.name", &amp;Default::default());
+assert!(found.diagnostics.is_empty());
+println!("{}", found.plan.unwrap());</code></pre>
+          <p class="lead"><a href="https://github.com/phall1/cyrs/blob/main/docs/integration-depth.md">Which layer to depend on.</a></p>
+        </section>
+
+        <section class="block" id="surfaces" aria-labelledby="surfaces-title">
+          <h2 id="surfaces-title">Surfaces</h2>
+          <dl class="surfaces">
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-cli">CLI</a></dt>
+              <dd><code>cypher check</code>, <code>cypher fmt</code>, <code>cypher explain</code>.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-lsp">LSP</a></dt>
+              <dd><code>cypher-lsp</code> over stdio. Diagnostics, format, hover, completion, rename.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-agent">Agent</a></dt>
+              <dd><code>cypher-agent</code>. JSON in, JSON out. One request a line.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-ffi">C</a></dt>
+              <dd>Five functions. The request is that JSON.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-wasm">WASM</a></dt>
+              <dd>The agent API, in the browser. No backend.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/crates/cyrs-py">Python</a></dt>
+              <dd>The same session, as a class. Not on PyPI yet.</dd>
+            </div>
+            <div>
+              <dt><a href="https://github.com/phall1/cyrs/tree/main/tree-sitter-cypher">tree-sitter</a></dt>
+              <dd>An editor grammar. The Rust parser is authoritative.</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="block" id="limits" aria-labelledby="limits-title">
+          <h2 id="limits-title">What it is not</h2>
+          <div class="prose flush">
+            <p>It does not execute queries. The database that embeds it does.</p>
+            <p>It does not run sessions, transactions, or graphs and schemas by name. It plans them, or reports why it cannot.</p>
+            <p>The test oracle still refuses byte strings (<code>X'…'</code>) and decimal literals after planning them. <code>=~</code>, some casts, and several shortest walks that may repeat edges are not executed by the oracle.</p>
+            <p><code>CHAR</code> and <code>BINARY</code> with no length are treated as length 1. The grammar’s prose does not say that.</p>
+            <p>No <code>LOAD CSV</code>, <code>SHOW</code>, or APOC.</p>
+          </div>
+        </section>
+      </main>
+      <footer>
+        <a href="https://github.com/phall1/cyrs/blob/main/LICENSE-APACHE">Apache-2.0</a>
+        <a href="https://github.com/phall1/cyrs/blob/main/LICENSE-MIT">MIT</a>
+        <span>MSRV 1.94</span>
+        <a href="https://crates.io/crates/cyrs-lang">crates.io</a>
+        <a href="https://docs.rs/cyrs-lang">docs.rs</a>
+        <a href="https://github.com/phall1/cyrs">GitHub</a>
+      </footer>
+    </div>
+    <script type="module" src="site.js"></script>
+  </body>
+</html>
